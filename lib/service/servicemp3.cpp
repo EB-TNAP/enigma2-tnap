@@ -2208,7 +2208,9 @@ RESULT eServiceMP3::getPlayPosition(pts_t& pts) {
 		// eDebug("[eServiceMP3] getPlayPosition Check dvb_audiosink or dvb_videosink");
 		if (m_sourceinfo.is_audio && dvb_audiosink) {
 			g_signal_emit_by_name(dvb_audiosink, "get-decoder-time", &pos);
-			if (GST_CLOCK_TIME_IS_VALID(pos))
+			/* Some audio decoders keep reporting zero during playback. Use the
+			 * synchronized playbin position instead of resetting the cache to zero. */
+			if (GST_CLOCK_TIME_IS_VALID(pos) && pos > 0)
 				got_decoder_time = true;
 		} else if (!m_sourceinfo.is_audio) {
 			/* most stb's work better when pts is taken by audio but some video must be taken cause

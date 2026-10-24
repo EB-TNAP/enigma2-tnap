@@ -13,72 +13,53 @@
 
 DEFINE_REF(eInternetCheck);
 
-std::string getActiveAdapter()
-{
-	std::string ret = "";
-	struct ifaddrs *ifaddr, *ifa;
-	int status;
-	// Get the list of network interfaces
-	status = getifaddrs(&ifaddr);
-	if (status != 0)
-	{
-		eDebug("[Enigma] getActiveAdapter: Failed to get network interfaces.");
-		return "";
-	}
-	// Iterate through the network interfaces
-	for (ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
-	{
-		if (ifa->ifa_addr == nullptr)
-			continue;
-		if (ifa->ifa_flags & IFF_LOOPBACK) // ignore loopback
-			continue;
-		// Check if the interface is active and has an IP address
-		if ((ifa->ifa_flags & IFF_UP) && (ifa->ifa_addr->sa_family == AF_INET ||
-										  ifa->ifa_addr->sa_family == AF_INET6))
-		{
-
-			if (strstr(ifa->ifa_name, "eth") || strstr(ifa->ifa_name, "wlan"))
-			{
-				eDebug("[Enigma] getActiveAdapter: Active network interface: %s.", ifa->ifa_name);
-				ret = ifa->ifa_name;
-				break;
-			}
-		}
-	}
-	freeifaddrs(ifaddr);
-	return ret;
-}
-
+// Link state over all eth/wlan adapters. The first adapter with an address used to be the only one
+// looked at: with LAN and Wi-Fi both configured and the cable pulled, eth0 is still administratively
+// up and keeps its address, so the check stopped at eth0 ("not connected") and never saw the working
+// Wi-Fi. Now any adapter that is up, has carrier (IFF_RUNNING) and an address counts.
+//   0 = at least one adapter is up, connected and addressed
+//   3 = adapters are up and addressed, but none has a link
+//   4 = no adapter is up with an address
 int checkLinkStatus()
 {
-	std::string interface = getActiveAdapter();
-	if (interface.empty())
+	struct ifaddrs *ifaddr, *ifa;
+	if (getifaddrs(&ifaddr) != 0)
 	{
-		eDebug("[Enigma] checkLinkStatus: No valid active network adapter.");
+		eDebug("[Enigma] checkLinkStatus: Failed to get network interfaces.");
 		return 4;
 	}
-
-	int sock;
-	struct ifreq ifr;
-	// Create a socket
-	sock = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sock < 0)
+	int result = 4;
+	for (ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
 	{
-		eDebug("[Enigma] checkLinkStatus: Failed to create socket.");
-		return 3;
+		if (ifa->ifa_addr == nullptr || (ifa->ifa_flags & IFF_LOOPBACK))
+			continue;
+		if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6)
+			continue;
+		if (!(ifa->ifa_flags & IFF_UP) || !(strstr(ifa->ifa_name, "eth") || strstr(ifa->ifa_name, "wlan")))
+			continue;
+		if (ifa->ifa_addr->sa_family == AF_INET6)
+		{
+			const struct in6_addr *a6 = &((const struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
+			if (IN6_IS_ADDR_LINKLOCAL(a6))  // every up interface has one; it is no proof of a working connection
+			{
+				if (!(ifa->ifa_flags & IFF_RUNNING) && result == 4)
+					result = 3;  // the adapter is up, only the cable / association is missing
+				continue;
+			}
+		}
+		if (ifa->ifa_flags & IFF_RUNNING)
+		{
+			eDebug("[Enigma] checkLinkStatus: Connected network interface: %s.", ifa->ifa_name);
+			result = 0;
+			break;
+		}
+		eDebug("[Enigma] checkLinkStatus: Network interface %s is up but has no link.", ifa->ifa_name);
+		result = 3;
 	}
-	// Set the interface name
-	strncpy(ifr.ifr_name, interface.c_str(), IFNAMSIZ);
-	// Get the interface flags
-	if (ioctl(sock, SIOCGIFFLAGS, &ifr) < 0)
-	{
-		eDebug("[Enigma] checkLinkStatus: Failed to get interface flags.");
-		close(sock);
-		return 3;
-	}
-	int ret = (ifr.ifr_flags & IFF_RUNNING) ? 0 : 3;
-	close(sock);
-	return ret;
+	freeifaddrs(ifaddr);
+	if (result == 4)
+		eDebug("[Enigma] checkLinkStatus: No valid active network adapter.");
+	return result;
 }
 
 

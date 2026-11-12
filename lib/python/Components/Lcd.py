@@ -617,16 +617,16 @@ def InitLcd():
 		else:
 			config.lcd.showoutputresolution = ConfigNothing()
 
-			def doNothing():
-				pass
+		def doNothing():
+			pass
 
-			config.lcd.ledbrightness = ConfigNothing()
-			config.lcd.ledbrightness.apply = lambda: doNothing()
-			config.lcd.ledbrightnessstandby = ConfigNothing()
-			config.lcd.ledbrightnessstandby.apply = lambda: doNothing()
-			config.lcd.ledbrightnessdeepstandby = ConfigNothing()
-			config.lcd.ledbrightnessdeepstandby.apply = lambda: doNothing()
-			config.lcd.ledblinkingtime = ConfigNothing()
+		config.lcd.ledbrightness = ConfigNothing()
+		config.lcd.ledbrightness.apply = lambda: doNothing()
+		config.lcd.ledbrightnessstandby = ConfigNothing()
+		config.lcd.ledbrightnessstandby.apply = lambda: doNothing()
+		config.lcd.ledbrightnessdeepstandby = ConfigNothing()
+		config.lcd.ledbrightnessdeepstandby.apply = lambda: doNothing()
+		config.lcd.ledblinkingtime = ConfigNothing()
 	else:
 		def doNothing():
 			pass

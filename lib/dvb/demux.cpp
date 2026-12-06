@@ -777,6 +777,9 @@ int eDVBRecordFileThread::writeData(int len)
 			m_ts_parser.parseData(m_current_offset, m_buffer, len);
 		}
 
+		const int inputLen = len;
+		if (m_live_filter)
+			len = m_live_filter(m_buffer, len);
 		int written = 0;
 		while (written < len)
 		{
@@ -798,8 +801,10 @@ int eDVBRecordFileThread::writeData(int len)
 			eWarning("[eDVBRecordFileThread] sync write error: %m");
 			return -1;
 		}
-		m_current_offset += len;
-		return len;
+		if (len && m_live_written)
+			m_live_written(m_buffer, len);
+		m_current_offset += inputLen;
+		return inputLen;
 	}
 	else
 	{
@@ -1482,4 +1487,10 @@ bool eDVBTSRecorder::waitForFirstData(int timeout_ms)
 void eDVBTSRecorder::setMinWrite(size_t size)
 {
 	m_thread->setMinWrite(size);
+}
+
+void eDVBTSRecorder::setLiveWriteCallbacks(std::function<int(uint8_t *, int)> filter,
+	std::function<void(const uint8_t *, int)> written)
+{
+	m_thread->setLiveWriteCallbacks(std::move(filter), std::move(written));
 }

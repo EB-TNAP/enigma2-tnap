@@ -13,6 +13,7 @@
 		</if>
 	</setup>
 	<setup key="Audio_setup" title="Audio Settings">
+		<item level="1" text="Live PCR workaround" description="Use buffered live playback for services listed in /etc/enigma2/live_dvr_services. The setting takes effect when tuning." requires="LiveDvrPcrWorkaround">config.av.liveDvrPcrWorkaround</item>
 		<item level="1" text="Volume steps" description="Select the size of the volume step when the VOLUME buttons are pressed.">config.volumeControl.pressStep</item>
 		<item level="1" text="Long press volume steps" description="Select the size of the volume steps when the VOLUME buttons are held down.">config.volumeControl.longStep</item>
 		<item level="1" text="Volume/Mute display timer" description="Select how long, in seconds, that the volume and mute displays are shown before they automatically hide.">config.volumeControl.hideTimer</item>

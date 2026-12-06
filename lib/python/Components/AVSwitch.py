@@ -105,6 +105,10 @@ class AVSwitch:
 def InitAVSwitch():
 	config.av = ConfigSubsection()
 	config.av.yuvenabled = ConfigBoolean(default=True)
+	config.av.liveDvrPcrWorkaround = ConfigSelection(
+		choices=[("off", _("Off")), ("listed", _("Listed services"))],
+		default="listed",
+	)
 	colorformat_choices = {"cvbs": "CVBS"}
 
 	delayChoices = [(i, _("%d ms") % i) for i in list(range(0, 3000, 100))]  # noqa: F821

@@ -1,6 +1,8 @@
 #ifndef __dvb_idemux_h
 #define __dvb_idemux_h
 
+#include <functional>
+#include <utility>
 #include <lib/dvb/idvb.h>
 #include <lib/service/iservicescrambled.h>
 
@@ -59,6 +61,10 @@ public:
 
 	// Set write accumulation threshold (0 = continuous writing)
 	virtual void setMinWrite(size_t size) = 0;
+
+	// Set before starting a synchronous live DVR recorder.
+	virtual void setLiveWriteCallbacks(std::function<int(uint8_t *, int)> filter,
+		std::function<void(const uint8_t *, int)> written) = 0;
 
 	enum {
 		eventWriteError,

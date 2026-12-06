@@ -105,6 +105,12 @@ public:
 	void enableAccessPoints(bool enable) { m_ts_parser.enableAccessPoints(enable); }
 	void setDescrambler(ePtr<iServiceScrambled> serviceDescrambler) { m_serviceDescrambler = serviceDescrambler; };
 	void setDiscardOnTimeout(bool discard) { m_discard_on_timeout = discard; }
+	void setLiveWriteCallbacks(std::function<int(uint8_t *, int)> filter,
+		std::function<void(const uint8_t *, int)> written)
+	{
+		m_live_filter = std::move(filter);
+		m_live_written = std::move(written);
+	}
 
 	// Virtual: wait for first data (only ScrambledThread actually waits)
 	virtual bool waitForFirstData(int /*timeout_ms*/) { return true; }
@@ -133,6 +139,8 @@ protected:
 	int m_fd_dest;
 	bool m_sync_mode;
 	bool m_discard_on_timeout;
+	std::function<int(uint8_t *, int)> m_live_filter;
+	std::function<void(const uint8_t *, int)> m_live_written;
 	typedef std::vector<AsyncIO> AsyncIOvector;
 	unsigned char* m_allocated_buffer;
 	AsyncIOvector m_aio;
@@ -212,6 +220,8 @@ public:
 	// Wait for first data to be written (for SoftDecoder sync)
 	bool waitForFirstData(int timeout_ms);
 	void setMinWrite(size_t size) override;
+	void setLiveWriteCallbacks(std::function<int(uint8_t *, int)> filter,
+		std::function<void(const uint8_t *, int)> written) override;
 private:
 	RESULT startPID(int pid);
 	void stopPID(int pid);

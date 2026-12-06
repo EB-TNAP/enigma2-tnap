@@ -1,7 +1,13 @@
 #include <lib/base/eerror.h>
 #include <lib/base/object.h>
 #include <lib/base/modelinformation.h>
+#include <array>
+#include <chrono>
+#include <fstream>
+#include <mutex>
 #include <string>
+#include <lib/base/eenv.h>
+#include <lib/service/livedvr.h>
 #include <string.h>
 #include <lib/service/servicedvb.h>
 #include <lib/service/service.h>
@@ -1168,6 +1174,231 @@ eDVBServicePlay::eDVBServicePlay(const eServiceReference &ref, eDVBService *serv
 	CONNECT(m_cw_wait_timer->timeout, eDVBServicePlay::cwWaitPoll);
 }
 
+static bool useListedLiveDvr(const eServiceReference &reference)
+{
+	auto &model = eModelInformation::getInstance();
+	if (!LiveDvr::supported(model.getValue("brand"), model.getValue("socfamily")) ||
+		eSimpleConfig::getString("config.av.liveDvrPcrWorkaround", "listed") != "listed" ||
+		!reference.path.empty())
+		return false;
+
+	std::ifstream list(eEnv::resolve("${sysconfdir}/enigma2/live_dvr_services"));
+	return LiveDvr::listed(list, reference.toReferenceString());
+}
+
+class eDVBServicePlay::BufferedLivePlayback
+{
+public:
+	using Clock = std::chrono::steady_clock;
+	enum class Recovery { None, Forward, Flush, Rebuffer };
+
+	~BufferedLivePlayback()
+	{
+		m_connection = nullptr;
+		if (m_recorder)
+			m_recorder->stop();
+		if (m_dvr_fd >= 0)
+			::close(m_dvr_fd);
+	}
+
+	bool start(eDVBServicePMTHandler &source, const eDVBServicePMTHandler::program &program,
+		const sigc::slot<void(int)> &event)
+	{
+		ePtr<iDVBDemux> tunerDemux;
+		ePtr<eDVBResourceManager> manager;
+		if (source.getDataDemux(tunerDemux) ||
+			eDVBResourceManager::getInstance(manager) ||
+			manager->allocatePVRChannel(eDVBChannelID(), m_channel) ||
+			m_channel->getDemux(demux, 0))
+			return false;
+
+		m_dvr_fd = demux->openDVR(O_WRONLY | O_NONBLOCK);
+		if (m_dvr_fd < 0 || tunerDemux->createTSRecorder(m_recorder, 188, false, true))
+			return false;
+
+		m_recorder->enableAccessPoints(false);
+		// Send low-bitrate services as packets arrive instead of holding a 32 KB burst.
+		m_recorder->setMinWrite(0);
+		m_recorder->setDiscardOnTimeout(true);
+		m_recorder->setTargetFD(m_dvr_fd);
+		m_recorder->setLiveWriteCallbacks(
+			[this](uint8_t *data, int size) { return filter(data, size); },
+			[this](const uint8_t *data, int size) { observeWrite(data, size); });
+		updatePids(program);
+		m_recorder->connectEvent(event, m_connection);
+		return m_recorder->start() == 0;
+	}
+
+	void updatePids(const eDVBServicePMTHandler::program &program)
+	{
+		std::set<int> pids = {0, program.pmtPid, program.pcrPid, program.textPid};
+		for (const auto &video : program.videoStreams)
+			pids.insert(video.pid);
+		for (const auto &audio : program.audioStreams)
+			pids.insert(audio.pid);
+		for (const auto &subtitle : program.subtitleStreams)
+			pids.insert(subtitle.pid);
+		pids.erase(-1);
+		pids.erase(0x1fffU);
+
+		for (int pid : m_pids)
+			if (!pids.count(pid))
+				m_recorder->removePID(pid);
+		for (int pid : pids)
+			if (!m_pids.count(pid))
+				m_recorder->addPID(pid);
+		m_pids.swap(pids);
+	}
+
+	void setPlaybackPids(int audio, int video = -1)
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		if (video >= 0)
+			m_video_pid = video;
+		if (m_audio_pid == audio)
+			return;
+		m_audio_pid = audio;
+		m_last_pts = -1;
+		m_lag_count = 0;
+		m_clock_pts = -1;
+	}
+
+	bool audioPosition(pts_t &pts, Clock::time_point now)
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		if (m_last_pts < 0 || now - m_audio_written > std::chrono::milliseconds(500))
+			return false;
+		pts = m_last_pts;
+		return true;
+	}
+
+	void beginForward()
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		m_wait_video = true;
+		m_wait_audio = true;
+	}
+
+	void finishForward()
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		m_wait_video = false;
+		m_wait_audio = false;
+	}
+
+	int sampleLag(pts_t lag)
+	{
+		m_lags[m_lag_count++ % m_lags.size()] = lag;
+		auto sorted = m_lags;
+		const auto size = std::min(m_lag_count, sorted.size());
+		std::nth_element(sorted.begin(), sorted.begin() + size / 2, sorted.begin() + size);
+		return sorted[size / 2] / 90;
+	}
+
+	void logSlope(Clock::time_point now, pts_t pts)
+	{
+		if (recovery != Recovery::None)
+			return;
+		if (m_clock_pts < 0)
+		{
+			m_clock_pts = pts;
+			m_clock_since = now;
+			return;
+		}
+		const auto elapsed = std::chrono::duration<double>(now - m_clock_since).count();
+		if (elapsed < 300)
+			return;
+		const double mediaSeconds = LiveDvr::difference(pts, m_clock_pts) / 90000.0;
+		eDebug("[LiveDvr] decoder clock slope %.2f ms/h over %.1f s", (mediaSeconds - elapsed) * 3600000.0 / elapsed, elapsed);
+		m_clock_pts = pts;
+		m_clock_since = now;
+	}
+
+	void recovered(Clock::time_point now, int lag, const char *action)
+	{
+		eDebug("[LiveDvr] %s recovery: lag %d -> %d ms after %lld ms", action,
+			lagBefore, lag, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now - recoverySince).count()));
+		recovery = Recovery::None;
+		readyAfter = now + std::chrono::seconds(10);
+		m_lag_count = 0;
+		m_clock_pts = -1;
+	}
+
+	ePtr<iDVBDemux> demux;
+	Recovery recovery = Recovery::None;
+	Clock::time_point recoverySince{};
+	Clock::time_point readyAfter = Clock::now() + std::chrono::seconds(15);
+	int lagBefore = 0;
+
+private:
+	int filter(uint8_t *data, int size)
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		if ((!m_wait_audio && !m_wait_video) || size % LiveDvr::packetSize)
+			return size;
+
+		int kept = 0;
+		for (int at = 0; at < size; at += LiveDvr::packetSize)
+		{
+			const auto *packet = data + at;
+			const int pid = LiveDvr::packetPid(packet);
+			if (pid == m_video_pid && m_wait_video)
+			{
+				if (!LiveDvr::videoAccessPoint(packet))
+					continue;
+				m_wait_video = false;
+			}
+			if (pid == m_audio_pid && m_wait_audio)
+			{
+				if (m_wait_video || LiveDvr::audioPts(packet) < 0)
+					continue;
+				m_wait_audio = false;
+			}
+			if (kept != at)
+				memmove(data + kept, packet, LiveDvr::packetSize);
+			kept += LiveDvr::packetSize;
+		}
+		return kept;
+	}
+
+	void observeWrite(const uint8_t *data, int size)
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		if (m_audio_pid < 0 || size % LiveDvr::packetSize)
+			return;
+		for (int at = size - LiveDvr::packetSize; at >= 0; at -= LiveDvr::packetSize)
+		{
+			const auto *packet = data + at;
+			if (LiveDvr::packetPid(packet) != m_audio_pid)
+				continue;
+			const pts_t pts = LiveDvr::audioPts(packet);
+			if (pts >= 0)
+			{
+				m_last_pts = pts;
+				m_audio_written = Clock::now();
+				return;
+			}
+		}
+	}
+
+	std::mutex m_audio_mutex;
+	int m_audio_pid = -1;
+	int m_video_pid = -1;
+	pts_t m_last_pts = -1;
+	Clock::time_point m_audio_written{};
+	bool m_wait_video = false;
+	bool m_wait_audio = false;
+	std::array<pts_t, 9> m_lags{};
+	size_t m_lag_count = 0;
+	pts_t m_clock_pts = -1;
+	Clock::time_point m_clock_since{};
+	eUsePtr<iDVBPVRChannel> m_channel;
+	ePtr<iDVBTSRecorder> m_recorder;
+	ePtr<eConnection> m_connection;
+	std::set<int> m_pids;
+	int m_dvr_fd = -1;
+};
+
 eDVBServicePlay::~eDVBServicePlay()
 {
 	if (m_is_pvr)
@@ -1816,7 +2047,13 @@ RESULT eDVBServicePlay::stop()
 		saveCuesheet();
 	}
 
-	stopTimeshift(); /* in case timeshift was enabled, remove buffer etc. */
+	if (m_buffered_live)
+	{
+		resetLiveDecoder();
+		stopBufferedLive();
+	}
+	m_buffered_live_failed = true;
+	stopTimeshift(); /* remove the timeshift buffer */
 
 	cleanupSoftwareDescrambling();
 
@@ -2790,6 +3027,8 @@ int eDVBServicePlay::selectAudioStream(int i)
 	}
 
 	m_current_audio_pid = apid;
+	if (m_buffered_live)
+		m_buffered_live->setPlaybackPids(apid);
 
 	if (m_is_primary || !m_noaudio)
 	{
@@ -3650,9 +3889,8 @@ void eDVBServicePlay::switchToLive()
 	}
 }
 
-void eDVBServicePlay::resetTimeshift(int start)
+void eDVBServicePlay::resetLiveDecoder()
 {
-	m_cue = 0;
 	m_decode_demux = 0;
 	m_decoder = 0;
 	m_teletext_parser = 0;
@@ -3663,6 +3901,12 @@ void eDVBServicePlay::resetTimeshift(int start)
 	m_new_dvb_subtitle_page_connection = 0;
 	m_rds_decoder_event_connection = 0;
 	m_video_event_connection = 0;
+}
+
+void eDVBServicePlay::resetTimeshift(int start)
+{
+	m_cue = 0;
+	resetLiveDecoder();
 	m_timeshift_changed = 1;
 	m_timeshift_file_next.clear();
 
@@ -3720,6 +3964,7 @@ void eDVBServicePlay::switchToTimeshift()
 	}
 
 	resetTimeshift(1);
+	stopBufferedLive();
 
 	eServiceReferenceDVB r = (eServiceReferenceDVB&)m_reference;
 	r.path = m_timeshift_file;
@@ -3831,6 +4076,107 @@ void eDVBServicePlay::cwWaitPoll()
 		m_decoder->play();
 }
 
+void eDVBServicePlay::stopBufferedLive()
+{
+	if (m_buffered_live_timer)
+		m_buffered_live_timer->stop();
+	m_buffered_live.reset();
+}
+
+void eDVBServicePlay::checkBufferedLiveLag()
+{
+	if (!m_buffered_live || !m_decoder)
+		return;
+	using namespace std::chrono;
+	using Recovery = BufferedLivePlayback::Recovery;
+	auto &playback = *m_buffered_live;
+	const auto now = BufferedLivePlayback::Clock::now();
+	pts_t incoming = 0, decoded = 0;
+	const bool haveLag = playback.audioPosition(incoming, now) &&
+		m_decoder->getPTS(2, decoded) == 0 && decoded > 0;
+	if (haveLag)
+		playback.logSlope(now, decoded);
+	const auto elapsed = now - playback.recoverySince;
+	const auto lag = haveLag ? LiveDvr::difference(incoming, decoded) : 0;
+	const auto medianLag = haveLag ? playback.sampleLag(lag) : 0;
+
+	if (playback.recovery == Recovery::Rebuffer)
+	{
+		// A wider recovery target is needed on fast tunes. At 250 ms/h,
+		// 200 ms leaves just over half an hour before the low water mark.
+		if (haveLag && lag >= 700 * 90 && m_decoder->play() == 0)
+		{
+			playback.recovered(now, lag / 90, "rebuffer");
+			return;
+		}
+		if (elapsed < seconds(2))
+			return;
+	}
+	else if (playback.recovery == Recovery::Forward)
+	{
+		if (haveLag && medianLag >= 60 && medianLag <= 400)
+		{
+			playback.finishForward();
+			playback.recovered(now, medianLag, "forward");
+			return;
+		}
+		if (elapsed < seconds(2))
+			return;
+		playback.finishForward();
+		m_decoder->flush();
+		playback.recovery = Recovery::Flush;
+		playback.recoverySince = now;
+		return;
+	}
+	else if (playback.recovery == Recovery::Flush)
+	{
+		if (haveLag && medianLag >= 60 && medianLag <= 400)
+		{
+			playback.recovered(now, medianLag, "flush");
+			return;
+		}
+		if (elapsed < seconds(1))
+			return;
+	}
+	else
+	{
+		if (!haveLag || now < playback.readyAfter || (medianLag > 60 && medianLag < 850))
+			return;
+		playback.lagBefore = medianLag;
+		playback.recoverySince = now;
+		if (medianLag >= 850)
+		{
+			eDebug("[LiveDvr] high water: %d ms, waiting for a video access point", medianLag);
+			playback.beginForward();
+			playback.recovery = Recovery::Forward;
+			return;
+		}
+		eDebug("[LiveDvr] low water: %d ms, pausing decoder to re-buffer", medianLag);
+		if (m_decoder->pause() == 0)
+		{
+			playback.recovery = Recovery::Rebuffer;
+			return;
+		}
+	}
+
+	eDebug("[LiveDvr] restarting decoder after recovery at %d ms, last measured lag %d ms",
+		playback.lagBefore, medianLag);
+	resetLiveDecoder();
+	stopBufferedLive();
+	updateDecoder();
+}
+
+void eDVBServicePlay::bufferedLiveEvent(int event)
+{
+	if (!m_buffered_live || event != iDVBTSRecorder::eventWriteError)
+		return;
+	eWarning("[eDVBServicePlay] Buffered live playback failed, using the tuner decoder");
+	resetLiveDecoder();
+	stopBufferedLive();
+	m_buffered_live_failed = true;
+	updateDecoder();
+}
+
 void eDVBServicePlay::updateDecoder(bool sendSeekableStateChanged)
 {
 	int vpid = -1, vpidtype = -1, pcrpid = -1, tpid = -1, achannel = -1, ac3_delay=-1, pcm_delay=-1;
@@ -3839,7 +4185,8 @@ void eDVBServicePlay::updateDecoder(bool sendSeekableStateChanged)
 	eDVBServicePMTHandler &h = m_timeshift_active ? m_service_handler_timeshift : m_service_handler;
 
 	eDVBServicePMTHandler::program program;
-	if (h.getProgramInfo(program))
+	const bool haveProgram = h.getProgramInfo(program) == 0;
+	if (!haveProgram)
 		eDebug("[eDVBServicePlay] getting program info failed.");
 	else
 	{
@@ -3892,11 +4239,49 @@ void eDVBServicePlay::updateDecoder(bool sendSeekableStateChanged)
 		vpidtype = -1;
 	}
 
+	if (haveProgram && !program.isCached && !m_is_pvr && !m_is_stream && !m_timeshift_active &&
+		m_is_primary)
+	{
+		const bool useBuffer = vpid >= 0x10 && vpid < 0x1fff && program.caids.empty() &&
+			useListedLiveDvr(m_reference) &&
+			std::any_of(program.audioStreams.begin(), program.audioStreams.end(), [](const auto &track) {
+				return track.type == eDVBServicePMTHandler::audioStream::atAC3;
+			});
+		if (m_buffered_live && !useBuffer)
+		{
+			resetLiveDecoder();
+			stopBufferedLive();
+		}
+		else if (m_buffered_live)
+			m_buffered_live->updatePids(program);
+		else if (useBuffer && !m_buffered_live_failed)
+		{
+			auto playback = std::make_unique<BufferedLivePlayback>();
+			if (playback->start(h, program, sigc::mem_fun(*this, &eDVBServicePlay::bufferedLiveEvent)))
+			{
+				eDebug("[LiveDvr] using buffered playback for %s", m_reference.toReferenceString().c_str());
+				resetLiveDecoder();
+				m_buffered_live = std::move(playback);
+				if (!m_buffered_live_timer)
+				{
+					m_buffered_live_timer = eTimer::create(eApp);
+					CONNECT(m_buffered_live_timer->timeout, eDVBServicePlay::checkBufferedLiveLag);
+				}
+				m_buffered_live_timer->start(100);
+			}
+			else
+				m_buffered_live_failed = true;
+		}
+	}
+
 	m_have_video_pid = 0;
 
 	if (!m_decoder)
 	{
-		h.getDecodeDemux(m_decode_demux);
+		if (m_buffered_live)
+			m_decode_demux = m_buffered_live->demux;
+		else
+			h.getDecodeDemux(m_decode_demux);
 		if (m_decode_demux)
 		{
 			m_decode_demux->getMPEGDecoder(m_decoder, m_decoder_index);
@@ -3950,8 +4335,10 @@ void eDVBServicePlay::updateDecoder(bool sendSeekableStateChanged)
 		{
 			selectAudioStream();
 		}
+		if (m_buffered_live)
+			m_buffered_live->setPlaybackPids(m_current_audio_pid, vpid);
 
-		if (!(m_is_pvr || m_is_stream || m_timeshift_active))
+		if (!(m_is_pvr || m_is_stream || m_timeshift_active || m_buffered_live))
 			m_decoder->setSyncPCR(pcrpid);
 		else
 			m_decoder->setSyncPCR(-1);
@@ -4763,6 +5150,12 @@ void eDVBServicePlay::onSessionActivated(bool active)
 			// Release the decoder reference so SoftDecoder can use video0/audio0
 			m_decoder = nullptr;
 			eDebug("[eDVBServicePlay] HW decoder released (fast path)");
+		}
+
+		if (m_buffered_live)
+		{
+			resetLiveDecoder();
+			stopBufferedLive();
 		}
 
 		// Connect SoftDecoder signals BEFORE start() - m_decoder_ready and the

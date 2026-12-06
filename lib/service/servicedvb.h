@@ -286,6 +286,7 @@ protected:
 	class BufferedLivePlayback;
 	std::unique_ptr<BufferedLivePlayback> m_buffered_live;
 	bool m_buffered_live_failed = false;
+	long m_buffered_live_last_restart = -1;
 	ePtr<eTimer> m_buffered_live_timer;
 	void stopBufferedLive();
 	void checkBufferedLiveLag();

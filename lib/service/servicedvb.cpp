@@ -1283,6 +1283,12 @@ public:
 		m_wait_audio = true;
 	}
 
+	bool forwardComplete()
+	{
+		const std::lock_guard<std::mutex> lock(m_audio_mutex);
+		return !m_wait_video && !m_wait_audio;
+	}
+
 	void finishForward()
 	{
 		const std::lock_guard<std::mutex> lock(m_audio_mutex);
@@ -1316,6 +1322,14 @@ public:
 		eDebug("[LiveDvr] decoder clock slope %.2f ms/h over %.1f s", (mediaSeconds - elapsed) * 3600000.0 / elapsed, elapsed);
 		m_clock_pts = pts;
 		m_clock_since = now;
+	}
+
+	void logLag(Clock::time_point now, int lag)
+	{
+		if (now < m_next_lag_log)
+			return;
+		m_next_lag_log = now + std::chrono::seconds(30);
+		eDebug("[LiveDvr] median lag %d ms", lag);
 	}
 
 	void recovered(Clock::time_point now, int lag, const char *action)
@@ -1396,6 +1410,7 @@ private:
 	size_t m_lag_count = 0;
 	pts_t m_clock_pts = -1;
 	Clock::time_point m_clock_since{};
+	Clock::time_point m_next_lag_log{};
 	eUsePtr<iDVBPVRChannel> m_channel;
 	ePtr<iDVBTSRecorder> m_recorder;
 	ePtr<eConnection> m_connection;
@@ -4103,6 +4118,8 @@ void eDVBServicePlay::checkBufferedLiveLag()
 	const auto elapsed = now - playback.recoverySince;
 	const auto lag = haveLag ? LiveDvr::difference(incoming, decoded) : 0;
 	const auto medianLag = haveLag ? playback.sampleLag(lag) : 0;
+	if (haveLag && now >= playback.readyAfter)
+		playback.logLag(now, medianLag);
 
 	if (playback.recovery == Recovery::Rebuffer)
 	{
@@ -4118,7 +4135,7 @@ void eDVBServicePlay::checkBufferedLiveLag()
 	}
 	else if (playback.recovery == Recovery::Forward)
 	{
-		if (haveLag && medianLag >= 60 && medianLag <= 400)
+		if (haveLag && playback.forwardComplete() && medianLag >= 60 && medianLag <= 400)
 		{
 			playback.finishForward();
 			playback.recovered(now, medianLag, "forward");
@@ -4163,8 +4180,16 @@ void eDVBServicePlay::checkBufferedLiveLag()
 		}
 	}
 
-	eDebug("[LiveDvr] restarting decoder after recovery at %d ms, last measured lag %d ms",
-		playback.lagBefore, medianLag);
+	const auto restart = duration_cast<seconds>(now.time_since_epoch()).count();
+	if (m_buffered_live_last_restart >= 0 && restart - m_buffered_live_last_restart < 120)
+	{
+		eWarning("[LiveDvr] repeated recovery at %d ms, using the tuner decoder", medianLag);
+		m_buffered_live_failed = true;
+	}
+	else
+		eDebug("[LiveDvr] restarting decoder after recovery at %d ms, last measured lag %d ms",
+			playback.lagBefore, medianLag);
+	m_buffered_live_last_restart = restart;
 	resetLiveDecoder();
 	stopBufferedLive();
 	updateDecoder();

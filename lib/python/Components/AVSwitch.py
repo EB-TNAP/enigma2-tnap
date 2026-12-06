@@ -4,7 +4,7 @@ from time import sleep
 from os.path import isfile
 import os
 
-from Components.config import config, ConfigSlider, ConfigSelection, ConfigYesNo, ConfigEnableDisable, ConfigOnOff, ConfigSubsection, ConfigBoolean, ConfigSelectionNumber, ConfigNothing, NoSave
+from Components.config import config, ConfigSlider, ConfigSelection, ConfigYesNo, ConfigEnableDisable, ConfigOnOff, ConfigSubsection, ConfigBoolean, ConfigSelectionNumber, ConfigNothing, ConfigText, NoSave
 from enigma import eAVSwitch, eAVControl, getDesktop
 from Components.SystemInfo import BoxInfo
 from Tools.Directories import fileWriteLine, fileReadLine
@@ -106,9 +106,10 @@ def InitAVSwitch():
 	config.av = ConfigSubsection()
 	config.av.yuvenabled = ConfigBoolean(default=True)
 	config.av.liveDvrPcrWorkaround = ConfigSelection(
-		choices=[("off", _("Off")), ("listed", _("Listed services"))],
+		choices=[("off", _("Off")), ("listed", _("Listed services")), ("ask", _("Ask"))],
 		default="listed",
 	)
+	config.av.liveDvrPcrApproved = NoSave(ConfigText(default=""))
 	colorformat_choices = {"cvbs": "CVBS"}
 
 	delayChoices = [(i, _("%d ms") % i) for i in list(range(0, 3000, 100))]  # noqa: F821

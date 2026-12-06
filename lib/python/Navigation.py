@@ -21,9 +21,9 @@ from Screens.InfoBarGenerics import streamrelay
 from Screens.MessageBox import MessageBox
 import Screens.Standby
 from Tools.BoundFunction import boundFunction
-from Tools.Directories import fileWriteLine
+from Tools.Directories import fileWriteLine, resolveFilename, SCOPE_CONFIG
 from Tools.StbHardware import getFPWasTimerWakeup
-from Tools.Notifications import AddPopup
+from Tools.Notifications import AddNotificationWithCallback, AddPopup
 
 MODULE_NAME = __name__.split(".")[-1]
 
@@ -60,6 +60,7 @@ class Navigation:
 		self.currentlyPlayingServiceReference = None
 		self.currentlyPlayingServiceOrGroup = None
 		self.currentlyPlayingService = None
+		self.liveDvrQuestion = None
 		self.originalPlayingServiceReference = None
 		Screens.Standby.TVstate()
 		self.skipWakeup = False
@@ -293,6 +294,8 @@ class Navigation:
 			Tools.Notifications.AddNotification(Screens.Standby.Standby)
 
 	def dispatchEvent(self, i):
+		if i == iPlayableService.evStart:
+			self.askLiveDvrWorkaround()
 		if i == iPlayableService.evStreamError:
 			self.scheduleStreamRetry()
 		elif i == iPlayableService.evEOF and self.streamRetryService is not None:
@@ -306,6 +309,31 @@ class Navigation:
 				self.currentlyPlayingServiceReference = None
 				self.currentlyPlayingServiceOrGroup = None
 			self.currentlyPlayingService = None
+
+	def askLiveDvrWorkaround(self):
+		if not BoxInfo.getItem("LiveDvrPcrWorkaround") or config.av.liveDvrPcrWorkaround.value != "ask":
+			return
+		ref = self.currentlyPlayingServiceReference
+		if not ref or ref.getPath():
+			return
+		service = ref.toReferenceString()
+		if service == self.liveDvrQuestion:
+			return
+		try:
+			with open(resolveFilename(SCOPE_CONFIG, "live_dvr_services"), encoding="utf-8", errors="replace") as listed:
+				if not any(line.split("#", 1)[0].strip().lower() == service.lower() for line in listed):
+					return
+		except OSError:
+			return
+		self.liveDvrQuestion = service
+
+		def answer(approved):
+			if approved and self.currentlyPlayingServiceReference == ref and self.liveDvrQuestion == service:
+				config.av.liveDvrPcrApproved.value = service
+				self.playService(ref, forceRestart=True)
+
+		AddNotificationWithCallback(answer, MessageBox,
+			_("Enable the Live PCR workaround for this service?"), type=MessageBox.TYPE_YESNO, default=False, timeout=15)
 
 	def cancelStreamRetry(self, reset=True):
 		if self.streamRetryTimer:
@@ -394,6 +422,9 @@ class Navigation:
 			return 1
 
 		self.cancelStreamRetry(reset=not streamRetry)
+		if self.liveDvrQuestion is not None and ref != self.currentlyPlayingServiceReference:
+			self.liveDvrQuestion = None
+			config.av.liveDvrPcrApproved.value = ""
 
 		# from Components.ServiceEventTracker import InfoBarCount
 		# InfoBarInstance = InfoBarCount == 1 and InfoBar.instance

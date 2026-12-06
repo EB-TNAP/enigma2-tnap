@@ -1178,12 +1178,16 @@ static bool useListedLiveDvr(const eServiceReference &reference)
 {
 	auto &model = eModelInformation::getInstance();
 	if (!LiveDvr::supported(model.getValue("brand"), model.getValue("socfamily")) ||
-		eSimpleConfig::getString("config.av.liveDvrPcrWorkaround", "listed") != "listed" ||
 		!reference.path.empty())
 		return false;
 
+	const auto service = reference.toReferenceString();
+	const auto mode = eSimpleConfig::getString("config.av.liveDvrPcrWorkaround", "listed");
+	if (mode != "listed" && (mode != "ask" ||
+		eConfigManager::getConfigValue("config.av.liveDvrPcrApproved") != service))
+		return false;
 	std::ifstream list(eEnv::resolve("${sysconfdir}/enigma2/live_dvr_services"));
-	return LiveDvr::listed(list, reference.toReferenceString());
+	return LiveDvr::listed(list, service);
 }
 
 class eDVBServicePlay::BufferedLivePlayback

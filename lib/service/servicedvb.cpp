@@ -1332,12 +1332,30 @@ public:
 		eDebug("[LiveDvr] median lag %d ms", lag);
 	}
 
+	bool crossedLimit(Clock::time_point now, int lag, bool valid)
+	{
+		const int limit = !valid || now < readyAfter || m_lag_count < m_lags.size()
+			? 0 : (lag <= 60 ? -1 : lag >= 850 ? 1 : 0);
+		if (limit != m_limit)
+		{
+			m_limit = limit;
+			m_limit_since = now;
+		}
+		return limit && now - m_limit_since >= std::chrono::seconds(limit < 0 ? 12 : 4);
+	}
+
+	int refillTarget(Clock::time_point now) const
+	{
+		return now - m_started < std::chrono::minutes(5) ? 200 : 680;
+	}
+
 	void recovered(Clock::time_point now, int lag, const char *action)
 	{
 		eDebug("[LiveDvr] %s recovery: lag %d -> %d ms after %lld ms", action,
 			lagBefore, lag, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now - recoverySince).count()));
 		recovery = Recovery::None;
-		readyAfter = now + std::chrono::seconds(10);
+		readyAfter = now + std::chrono::seconds(45);
+		m_limit = 0;
 		m_lag_count = 0;
 		m_clock_pts = -1;
 	}
@@ -1345,7 +1363,7 @@ public:
 	ePtr<iDVBDemux> demux;
 	Recovery recovery = Recovery::None;
 	Clock::time_point recoverySince{};
-	Clock::time_point readyAfter = Clock::now() + std::chrono::seconds(15);
+	Clock::time_point readyAfter = Clock::now() + std::chrono::seconds(45);
 	int lagBefore = 0;
 
 private:
@@ -1408,6 +1426,9 @@ private:
 	bool m_wait_audio = false;
 	std::array<pts_t, 9> m_lags{};
 	size_t m_lag_count = 0;
+	const Clock::time_point m_started = Clock::now();
+	int m_limit = 0;
+	Clock::time_point m_limit_since{};
 	pts_t m_clock_pts = -1;
 	Clock::time_point m_clock_since{};
 	Clock::time_point m_next_lag_log{};
@@ -4125,7 +4146,7 @@ void eDVBServicePlay::checkBufferedLiveLag()
 	{
 		// A wider recovery target is needed on fast tunes. At 250 ms/h,
 		// 200 ms leaves just over half an hour before the low water mark.
-		if (haveLag && lag >= 700 * 90 && m_decoder->play() == 0)
+		if (haveLag && lag >= playback.refillTarget(now) * 90 && m_decoder->play() == 0)
 		{
 			playback.recovered(now, lag / 90, "rebuffer");
 			return;
@@ -4161,7 +4182,7 @@ void eDVBServicePlay::checkBufferedLiveLag()
 	}
 	else
 	{
-		if (!haveLag || now < playback.readyAfter || (medianLag > 60 && medianLag < 850))
+		if (!playback.crossedLimit(now, medianLag, haveLag))
 			return;
 		playback.lagBefore = medianLag;
 		playback.recoverySince = now;

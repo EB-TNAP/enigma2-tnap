@@ -10,7 +10,6 @@
 #include <lib/dvb/subtitle.h>
 #include <lib/dvb/teletext.h>
 #include <atomic>
-#include <memory>
 
 class eStaticServiceDVBInformation;
 class eStaticServiceDVBBouquetInformation;
@@ -282,11 +281,6 @@ protected:
 	void updateTimeshiftPids();
 
 	void resetTimeshift(int start);
-	void resetLiveDecoder();
-	class BufferedLivePlayback;
-	std::unique_ptr<BufferedLivePlayback> m_buffered_live;
-	bool m_buffered_live_failed = false;
-	void bufferedLiveEvent(int event);
 	void switchToTimeshift();
 
 	void updateDecoder(bool sendSeekableStateChanged = false);

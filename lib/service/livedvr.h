@@ -11,9 +11,10 @@ namespace LiveDvr
 constexpr int packetSize = 188;
 constexpr int64_t ptsPeriod = int64_t{1} << 33;
 
-inline bool supported(std::string_view brand, std::string_view family)
+inline bool supported(std::string_view brand, std::string_view family, std::string_view model)
 {
-	return brand == "edision" && family == "bcm72604";
+	return (brand == "edision" && family == "bcm72604") ||
+		(brand == "octagon" && family == "bcm7251s" && model == "sf4008");
 }
 
 inline bool listed(std::istream &list, std::string reference)

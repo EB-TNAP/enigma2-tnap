@@ -1177,7 +1177,7 @@ eDVBServicePlay::eDVBServicePlay(const eServiceReference &ref, eDVBService *serv
 static bool useListedLiveDvr(const eServiceReference &reference)
 {
 	auto &model = eModelInformation::getInstance();
-	if (!LiveDvr::supported(model.getValue("brand"), model.getValue("socfamily")) ||
+	if (!LiveDvr::supported(model.getValue("brand"), model.getValue("socfamily"), model.getValue("model")) ||
 		!reference.path.empty())
 		return false;
 

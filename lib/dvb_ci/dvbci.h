@@ -133,7 +133,6 @@ public:
 	int getSlotID();
 	int getNumOfServices();
 	int getVersion();
-	int getDescramblingOptions() { return m_alt_ca_handling; };
 	bool getIsOperatorProfileDisabled() { return m_operator_profiles_disabled; };
 	bool getIsCA0Excluded() { return m_ca0_excluded; };
 	int16_t getCADemuxID() { return m_ca_demux_id; };

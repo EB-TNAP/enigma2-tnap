@@ -10,11 +10,12 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
+
 #include <sstream>
-#include <thread>
-#include <chrono>
 
 #include "absdiff.h"
+#include <thread>
+#include <chrono>
 
 #ifndef I2C_SLAVE_FORCE
 #define I2C_SLAVE_FORCE	0x0706

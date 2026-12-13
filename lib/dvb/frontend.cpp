@@ -2456,7 +2456,10 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 		if (!m_sn)
 		{
 			eWarning("[eDVBFrontend] frontend %d not opened, tune failed", m_dvbid);
-			retune();
+			m_timeout->stop();
+			m_state = stateFailed;
+			m_data[CSW] = m_data[UCSW] = m_data[TONEBURST] = -1; // reset diseqc
+			m_stateChanged(this);
 			return;
 		}
 		if (recvEvents)

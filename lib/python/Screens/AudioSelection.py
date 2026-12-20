@@ -56,7 +56,7 @@ class AudioSelection(ConfigListScreen, Screen):
 		self.protectContextMenu = True
 
 		ConfigListScreen.__init__(self, [])
-		self["charConfigActions"].setEnabled(False)  # Number keys are used for stream selection.
+		self["editConfigActions"].setEnabled(False)  # Number keys are used for stream selection.
 		self.infobar = infobar or self.session.infobar
 
 		self.__event_tracker = ServiceEventTracker(screen=self, eventmap={

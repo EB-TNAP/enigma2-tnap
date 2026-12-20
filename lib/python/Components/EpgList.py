@@ -143,7 +143,7 @@ class EPGList(GUIComponent):
 
 	def postWidgetCreate(self, instance):
 		instance.setWrapAround(True)
-		instance.selectionChanged.get().remove(self.selectionChanged)
+		instance.selectionChanged.get().append(self.selectionChanged)
 		instance.setContent(self.l)
 
 	def preWidgetRemove(self, instance):

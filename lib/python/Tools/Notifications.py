@@ -108,6 +108,9 @@ class NotificationCenter:
 		self.modalDialog.hide()
 		self.nextModalTimer = eTimer()
 		self.nextModalTimer.callback.append(self.showNextModal)
+		self.pendingAnswers = []
+		self.pendingAnswerTimer = eTimer()
+		self.pendingAnswerTimer.callback.append(self.runPendingAnswers)
 
 	def addModalNotification(self, text, timeout=-1, list=None, default=True, typeIcon=None, windowTitle=None, callback=None):
 		if not self.modalDialog:
@@ -152,6 +155,15 @@ class NotificationCenter:
 		dialog.close = self.onModalAnswer
 		dialog.show()
 
+	def runPendingAnswers(self):
+		if self.session.dialog_stack and not self.session.in_exec:  # Still closing, try again shortly.
+			self.pendingAnswerTimer.start(100, True)
+			return
+		pending = self.pendingAnswers
+		self.pendingAnswers = []
+		for callback, retval in pending:
+			callback(*retval)
+
 	def onModalAnswer(self, *retval):
 		dialog = self.modalDialog
 		if dialog.enableInput:
@@ -162,7 +174,8 @@ class NotificationCenter:
 		if callback and callable(callback):
 			if self.session.dialog_stack and not self.session.in_exec:
 				# The answer may open a screen while the previous dialog is closing.
-				self.session.pendingCallbacks.append((callback, retval, None))
+				self.pendingAnswers.append((callback, retval))
+				self.pendingAnswerTimer.start(100, True)
 			else:
 				callback(*retval)
 		if self.modalQueue:

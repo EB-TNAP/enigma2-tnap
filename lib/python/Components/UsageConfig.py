@@ -3,7 +3,7 @@ from Components.Harddisk import harddiskmanager
 from Components.International import international
 from Components.Console import Console
 from Components.config import ConfigSubsection, ConfigDirectory, ConfigYesNo, config, ConfigSelection, ConfigText, ConfigNumber, ConfigSet, ConfigLocations, ConfigSelectionNumber, ConfigSelectionInteger, ConfigClock, ConfigSlider, ConfigEnableDisable, ConfigSubDict, ConfigDictionarySet, ConfigInteger, ConfigIP, ConfigPassword, ConfigSequence, NoSave, ConfigBoolean, configfile
-from Tools.Directories import SCOPE_HDD, SCOPE_TIMESHIFT, defaultRecordingLocation, fileContains, resolveFilename, fileHas, fileReadXML, SCOPE_SKIN
+from Tools.Directories import SCOPE_HDD, SCOPE_TIMESHIFT, defaultRecordingLocation, fileContains, resolveFilename, fileHas, fileReadXML, fileWriteLine, SCOPE_SKIN
 from enigma import setTunerTypePriorityOrder, setPreferredTuner, setSpinnerOnOff, setEnableTtCachingOnOff, eActionMap, eEnv, eDVBDB, Misc_Options, eBackgroundFileEraser, eServiceEvent, eSubtitleSettings, eSettings, eDVBLocalTimeHandler, eEPGCache
 from Components.About import GetIPsFromNetworkInterfaces
 from Components.NimManager import nimmanager
@@ -1084,11 +1084,19 @@ def InitUsageConfig():
 		config.usage.lcd_show_symbols.addNotifier(lcdShowSymbols)
 
 	if BoxInfo.getItem("WakeOnLAN"):
-		def wakeOnLANChanged(configElement):
-			fileWriteLine(BoxInfo.getItem("WakeOnLAN"), BoxInfo.getItem("WakeOnLANType")[configElement.value], source=MODULE_NAME)
+		f = open(BoxInfo.getItem("WakeOnLAN"), "r")
+		status = f.read().strip()
+		f.close()
 
-		config.network.wol = ConfigYesNo(default=False)
-		config.network.wol.addNotifier(wakeOnLANChanged)
+		def wakeOnLANChanged(configElement):
+			if status in ("enable", "disable"):
+				with open(BoxInfo.getItem("WakeOnLAN"), "w") as fd:
+					fd.write(configElement.value and "enable" or "disable")
+			else:
+				with open(BoxInfo.getItem("WakeOnLAN"), "w") as fd:
+					fd.write(configElement.value and "on" or "off")
+		config.usage.wakeOnLAN = ConfigYesNo(default=False)
+		config.usage.wakeOnLAN.addNotifier(wakeOnLANChanged)
 
 	if BoxInfo.getItem("hasXcoreVFD"):
 		def set12to8characterVFD(configElement):

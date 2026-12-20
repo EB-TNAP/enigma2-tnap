@@ -245,6 +245,7 @@ class Session:
 		self.dialog_stack = []
 		self.summary_stack = []
 		self.onShutdown = []
+		self.shutdown = False
 		self.summary = None
 
 		self.in_exec = False
@@ -629,9 +630,9 @@ def runScreenTest():
 	enigma.eProfileWrite("RunReactor")
 	enigma.eProfileDone()
 	runReactor()
+	session.shutdown = True
 	if MODEL in ("dreamone", "dreamtwo"):
 		from Components.FrontPanelLed import FrontPanelLed
-		session.shutdown = True
 		FrontPanelLed.shutdown()
 		print("[StartEnigma] Normal shutdown.")
 

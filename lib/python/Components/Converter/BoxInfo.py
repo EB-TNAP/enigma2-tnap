@@ -148,7 +148,8 @@ class BoxInfo(Poll, Converter, object):
 			textvalue = 'No info'
 			info = 'N/A'
 			try:
-				out_line = popen('hddtemp -n -q /dev/sda').readline()
+				with popen('hddtemp -n -q /dev/sda') as pipe:
+					out_line = pipe.readline()
 				info = 'HDD: Temp:' + out_line[:2] + str('\xb0') + 'C'
 				textvalue = info
 			except:

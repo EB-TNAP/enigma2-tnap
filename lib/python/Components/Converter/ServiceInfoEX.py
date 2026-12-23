@@ -345,7 +345,8 @@ class ServiceInfoEX(Poll, Converter, object):
                                         if self.type == self.VideoCodec:
                                                 return self.createVideoCodec(info)
                                 if self.type == self.IPLOCAL:
-                                        gw = os.popen('ip -4 route show default').read().split()
+                                        with os.popen('ip -4 route show default') as pipe:
+                                                gw = pipe.read().split()
                                         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                                         s.connect((gw[2], 0))
                                         ipaddr = s.getsockname()[0]

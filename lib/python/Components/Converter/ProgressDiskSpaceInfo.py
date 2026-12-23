@@ -124,7 +124,8 @@ class ProgressDiskSpaceInfo(Poll, Converter):
 		textvalue = 'No info'
 		info = '0'
 		try:
-			out_line = popen('hddtemp -n -q /dev/sda').readline()
+			with popen('hddtemp -n -q /dev/sda') as pipe:
+				out_line = pipe.readline()
 			info = 'Hdd C:' + out_line[:4]
 			textvalue = info
 		except:
@@ -137,7 +138,8 @@ class ProgressDiskSpaceInfo(Poll, Converter):
 		info = '0'
 		try:
 			print("[ProgressDiskSpaceInfo] Read /proc/loadavg")
-			out_line = popen('cat /proc/loadavg').readline()
+			with open('/proc/loadavg') as loadavg:
+				out_line = loadavg.readline()
 			info = 'loadavg:' + out_line[:15]
 			textvalue = info
 		except:

@@ -1,11 +1,25 @@
 # -*- coding: utf-8 -*-
-from os import popen
+from os import listdir
 from enigma import eDVBCI_UI, eLabel, iPlayableService
 from Components.Renderer.Renderer import Renderer
 from Components.SystemInfo import BoxInfo
 from Components.VariableText import VariableText
 from Tools.Hex2strColor import Hex2strColor
 from skin import parameters
+
+
+def processRunning(name):
+	# Look the process up in /proc. Running "top" for this left a zombie
+	# behind at every start, because its pipe was never closed.
+	for entry in listdir("/proc"):
+		if entry.isdigit():
+			try:
+				with open("/proc/%s/comm" % entry) as fd:
+					if fd.read().strip() == name:
+						return True
+			except OSError:
+				pass
+	return False
 
 
 class CiModuleControl(Renderer, VariableText):
@@ -18,7 +32,7 @@ class CiModuleControl(Renderer, VariableText):
 		self.eDVBCIUIInstance and self.eDVBCIUIInstance.ciStateChanged.get().append(self.ciModuleStateChanged)
 		self.text = ""
 		self.allVisible = False
-		self.noVisibleState = "ciplushelper" in popen("top -n 1").read()
+		self.noVisibleState = processRunning("ciplushelper")
 		self.colors = parameters.get("CiModuleControlColors", (0x007F7F7F, 0x00FFFF00, 0x0000FF00, 0x00FF2525))  # "state 0 (no module) gray", "state 1 (init module) yellow", "state 2 (module ready) green", "state -1 (error) red"
 
 	def applySkin(self, desktop, parent):

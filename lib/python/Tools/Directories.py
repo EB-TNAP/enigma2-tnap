@@ -293,9 +293,12 @@ def fileReadLines(filename, default=None, source=DEFAULT_MODULE_NAME, debug=Fals
 		with open(filename, "r") as fd:
 			lines = fd.read().splitlines()
 		msg = "Read"
-	except (IOError, OSError, UnicodeDecodeError) as err:
-		print("UnicodeDecodeError: %s %s" % (err, filename))
-		if not UnicodeDecodeError and err.errno != ENOENT:  # No such file or directory.
+	except UnicodeDecodeError as err:
+		print(f"[{source}] Error: Unable to decode lines from file '{filename}'!  ({err})")
+		lines = default
+		msg = "Default"
+	except OSError as err:
+		if err.errno != ENOENT:  # No such file or directory.
 			print(f"[{source}] Error {err.errno}: Unable to read lines from file '{filename}'!  ({err.strerror})")
 		lines = default
 		msg = "Default"
@@ -311,8 +314,12 @@ def fileReadLinesISO(filename, default=None, source=DEFAULT_MODULE_NAME, debug=F
 		with open(filename, "r", encoding="ISO 8859-1") as fd:
 			lines = fd.read().splitlines()
 		msg = "Read"
-	except (IOError, OSError, UnicodeDecodeError) as err:
-		if not UnicodeDecodeError and err.errno != ENOENT:  # No such file or directory.
+	except UnicodeDecodeError as err:
+		print(f"[{source}] Error: Unable to decode lines from file '{filename}'!  ({err})")
+		lines = default
+		msg = "Default"
+	except OSError as err:
+		if err.errno != ENOENT:  # No such file or directory.
 			print(f"[{source}] Error {err.errno}: Unable to read lines from file '{filename}'!  ({err.strerror})")
 		lines = default
 		msg = "Default"

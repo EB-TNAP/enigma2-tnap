@@ -29,7 +29,7 @@ import os
 
 config.misc.firstrun = ConfigBoolean(default=True)
 config.misc.wizardLanguageEnabled = ConfigBoolean(default=True)
-config.misc.do_overscanwizard = ConfigBoolean(default=OverscanWizard and config.skin.primary_skin.value == "PLi-FullNightHD/skin.xml")
+config.misc.do_overscanwizard = ConfigBoolean(default=bool(OverscanWizard) and config.skin.primary_skin.value == "PLi-FullNightHD/skin.xml")
 
 
 MODEL = BoxInfo.getItem("model")

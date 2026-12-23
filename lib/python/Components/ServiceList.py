@@ -750,6 +750,9 @@ class ServiceListLegacy(ServiceListBase):
 		def progressBarWidth(value):
 			self.progressBarWidth = int(value)
 
+		def progressPercentWidth(value):
+			pass  # OpenPLi skin attribute: the width of the progress text is measured from its font here.
+
 		def fieldMargins(value):
 			self.fieldMargins = int(value)
 

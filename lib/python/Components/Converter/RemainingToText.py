@@ -26,6 +26,7 @@ class RemainingToText(Converter, Poll):
 		Poll.__init__(self)
 		self.token, self.poll_interval = {
 			"Default": (self.DEFAULT, 0),
+			"InMinutes": (self.DEFAULT, 0),  # OpenPLi skins: the default format is already in minutes.
 			"InSeconds": (self.IN_SECONDS, 1000),
 			"NoSeconds": (self.NO_SECONDS, 1000),
 			"OnlyMinute": (self.ONLY_MINUTE, 0),

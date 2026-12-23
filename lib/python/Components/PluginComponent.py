@@ -55,6 +55,8 @@ class PluginComponent:
 					continue
 				path = os.path.join(directory_category, pluginname)
 				if os.path.isdir(path):
+						if not any(os.path.exists(os.path.join(path, fn)) for fn in ('plugin.py', 'plugin.pyc')) and os.path.isdir(os.path.join(path, 'WebChilds')):
+							continue  # Not a plugin: the folder only holds the web child modules other plugins register with.
 						eProfileWrite('plugin ' + pluginname)
 						try:
 							plugin = my_import('.'.join(["Plugins", c, pluginname, "plugin"]))

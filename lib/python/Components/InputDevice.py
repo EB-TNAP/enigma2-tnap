@@ -158,7 +158,8 @@ class Keyboard:
 
 	def __init__(self):
 		self.keyboards = []
-		keyboards = fileReadXML(resolveFilename(SCOPE_KEYMAPS, "keyboards.xml"), source=MODULE_NAME)
+		keyboardsFile = resolveFilename(SCOPE_KEYMAPS, "keyboards.xml")
+		keyboards = fileReadXML(keyboardsFile, source=MODULE_NAME) if isfile(keyboardsFile) else None  # No keyboard list is shipped: nothing to offer or load.
 		if keyboards is not None:
 			for keyboard in sorted(keyboards.findall("keyboard"), key=lambda keyboard: (keyboard.tag, keyboard.get("name"))):
 				keyboardKmap = keyboard.attrib.get("kmap")
@@ -182,7 +183,8 @@ class Keyboard:
 				print(f"[InputDevice] Default keyboard identified as '{keyboard[self.KEYBOARD_DISPLAY_NAME]}' using '{keyboard[self.KEYBOARD_KMAP]}'.")
 				default = index
 		config.inputDevices.keyboardsIndex = ConfigSelection(default=default, choices=keyboardChoices)
-		self.loadKeyboard(config.inputDevices.keyboardsIndex.value)
+		if self.keyboards:
+			self.loadKeyboard(config.inputDevices.keyboardsIndex.value)
 
 	def loadKeyboard(self, index):
 		if 0 <= index < len(self.keyboards):

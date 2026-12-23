@@ -1,10 +1,8 @@
-#include <algorithm>
 #include <array>
 #include <utility>
 #include <errno.h>
 #include <unistd.h>
 #include <lib/dvb/db.h>
-#include "absdiff.h"
 #include <lib/dvb/dvb.h>
 #include <lib/dvb/frontend.h>
 #include <lib/dvb/pmtparse.h>
@@ -2894,61 +2892,6 @@ RESULT eDVBDB::getChannelFrontendData(const eDVBChannelID &id, ePtr<iDVBFrontend
 	}
 	parm = i->second.m_frontendParameters;
 	return 0;
-}
-
-/* True when the channel list already holds this service: under the same
- * reference, or under another one that names the same service on the same
- * transponder.
- *
- * The second case matters on satellite. Where the network id is not a
- * registered one, the namespace carries the transponder frequency, so a
- * scan that measures the carrier a little differently (a blind scan does)
- * builds another reference for a service that is already stored. Such a
- * service is matched here by service, transport stream and network id on
- * the same orbital position, and by a carrier that can only be the stored
- * one: same polarisation and stream selection, frequency within half the
- * symbol rate (2 MHz at most), symbol rate within 2 percent (20 kS/s at
- * least). Two different carriers of one symbol rate cannot lie that close. */
-bool eDVBDB::hasEquivalentService(const eServiceReferenceDVB &reference, const iDVBFrontendParameters *feparm)
-{
-	if (m_services.find(reference) != m_services.end())
-		return true;
-
-	eDVBFrontendParametersSatellite sat{};
-	if (!feparm || feparm->getDVBS(sat))
-		return false;
-
-	const unsigned int position = (reference.getDVBNamespace().get() >> 16) & 0xFFFF;
-	for (std::map<eServiceReferenceDVB, ePtr<eDVBService> >::const_iterator it(m_services.begin()); it != m_services.end(); ++it)
-	{
-		const eServiceReferenceDVB &known = it->first;
-		if (known.getServiceID() != reference.getServiceID()
-			|| known.getTransportStreamID() != reference.getTransportStreamID()
-			|| known.getOriginalNetworkID() != reference.getOriginalNetworkID()
-			|| ((known.getDVBNamespace().get() >> 16) & 0xFFFF) != position)
-			continue;
-
-		eDVBChannelID chid;
-		known.getChannelID(chid);
-		std::map<eDVBChannelID, channel>::const_iterator ch(m_channels.find(chid));
-		if (ch == m_channels.end() || !ch->second.m_frontendParameters)
-			continue;
-
-		int diff = 0;
-		eDVBFrontendParametersSatellite osat{};
-		if (feparm->calculateDifference(&*ch->second.m_frontendParameters, diff, false)
-			|| diff >= (1 << 27)
-			|| ch->second.m_frontendParameters->getDVBS(osat))
-			continue;
-
-		const unsigned int rate = std::min(sat.symbol_rate, osat.symbol_rate);
-		const unsigned int frequency_window = std::min(2000u, rate / 2000);
-		const unsigned int rate_window = std::max(20000u, rate / 50);
-		if (absdiff(sat.frequency, osat.frequency) <= frequency_window
-			&& absdiff(sat.symbol_rate, osat.symbol_rate) <= rate_window)
-			return true;
-	}
-	return false;
 }
 
 RESULT eDVBDB::addService(const eServiceReferenceDVB &serviceref, eDVBService *service)

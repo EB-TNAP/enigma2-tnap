@@ -427,12 +427,7 @@ class ServiceScan(Screen):
 		if found <= 0:
 			return
 		self._awaitingDecision = True
-		new = 0
-		try:
-			new = int(self["scan"].newCount)
-		except:
-			pass
-		self["scan_state"].setText(_("Done — %d channel(s) found, %d new.") % (found, new))
+		self["scan_state"].setText(_("Done — %d channel(s) found.") % found)
 		self["pass"].setText(_("Scroll the list to a channel, then choose below."))
 		# Footer now reads: GREEN = Keep    OK = Keep & Watch    RED = Discard
 		self["key_green"].setText(_("Keep"))

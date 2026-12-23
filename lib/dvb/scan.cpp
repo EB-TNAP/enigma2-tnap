@@ -2339,29 +2339,6 @@ void eDVBScan::getLastServiceRef(std::string &last_service_ref)
 		last_service_ref = m_last_service->first.toString();
 }
 
-/* True when the service reported last is not in the channel list yet,
- * neither under its own reference nor as the same service on the same
- * transponder under another one (see eDVBDB::hasEquivalentService).
- * Asked before the scan result is stored, so it also holds when the scan
- * clears the satellite first. */
-int eDVBScan::isLastServiceNew()
-{
-	if (m_last_service == m_new_services.end())
-		return 0;
-	eDVBDB *db = eDVBDB::getInstance();
-	if (!db)
-		return 0;
-	eDVBChannelID chid;
-	m_last_service->first.getChannelID(chid);
-	ePtr<iDVBFrontendParameters> feparm;
-	std::map<eDVBChannelID, ePtr<iDVBFrontendParameters> >::const_iterator channel(m_new_channels.find(chid));
-	if (channel != m_new_channels.end())
-		feparm = channel->second;
-	else
-		feparm = m_ch_current;
-	return db->hasEquivalentService(m_last_service->first, feparm) ? 0 : 1;
-}
-
 RESULT eDVBScan::getFrontend(ePtr<iDVBFrontend> &fe)
 {
 	if (m_channel)

@@ -8,7 +8,31 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <algorithm>
+#include <mutex>
 #include <vector>
+
+/*
+ * Children that were killed and have not been waited for yet. A killed
+ * child stays a zombie until its parent waits for it, and kill() closes
+ * the pipes whose hangup would otherwise lead to that wait.
+ */
+static std::mutex s_killed_lock;
+static std::vector<pid_t> s_killed;
+
+/* Wait, without blocking, for every killed child that has ended. */
+static void reapKilled()
+{
+	std::lock_guard<std::mutex> lock(s_killed_lock);
+	s_killed.erase(std::remove_if(s_killed.begin(), s_killed.end(),
+		[](pid_t child)
+		{
+			int status;
+			pid_t result = ::waitpid(child, &status, WNOHANG);
+			/* gone: reaped here, or already reaped elsewhere (ECHILD) */
+			return result == child || (result == -1 && errno != EINTR);
+		}), s_killed.end());
+}
 
 int bidirpipe(int pfd[], const char *cmd , const char * const argv[], const char *cwd )
 {
@@ -122,6 +146,8 @@ int eConsoleAppContainer::startProcess(const char *cmdline, const char * const a
 	if (running())
 		return -1;
 
+	reapKilled();
+
 	eDebug("[eConsoleAppContainer] Starting %s", cmdline);
 	pid=-1;
 	killstate=0;
@@ -168,7 +194,27 @@ void eConsoleAppContainer::kill()
 		 * ('pid' might not even be running anymore at this point)
 		 */
 		::kill(-pid, SIGKILL);
+		const pid_t killed = pid;
+		{
+			std::lock_guard<std::mutex> lock(s_killed_lock);
+			s_killed.push_back(killed);
+		}
 		closePipes();
+		/*
+		 * A killed process is normally gone within a few milliseconds.
+		 * Give this one up to 20 ms, so that no zombie is left; one that
+		 * takes longer is collected at the next kill or process start.
+		 */
+		for (int i = 0; i < 20; ++i)
+		{
+			reapKilled();
+			{
+				std::lock_guard<std::mutex> lock(s_killed_lock);
+				if (std::find(s_killed.begin(), s_killed.end(), killed) == s_killed.end())
+					break;
+			}
+			::usleep(1000);
+		}
 	}
 	while( !outbuf.empty() ) // cleanup out buffer
 	{

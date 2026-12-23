@@ -2522,7 +2522,6 @@ RESULT eDVBServicePlay::subServices(ePtr<iSubserviceList> &ptr)
 RESULT eDVBServicePlay::timeshift(ePtr<iTimeshiftService> &ptr)
 {
 	ptr = nullptr;
-	eDebug("[eDVBServicePlay] timeshift");
 	if (m_timeshift_enabled || !m_is_pvr)
 	{
 		if (!m_timeshift_enabled)
@@ -2543,11 +2542,18 @@ RESULT eDVBServicePlay::timeshift(ePtr<iTimeshiftService> &ptr)
 				return -2;
 			}
 
+			/* This is asked several times on every zap: report a short path once, not every time. */
+			static std::string lowSpacePath;
 			if (((off_t)fs.f_bavail) * ((off_t)fs.f_bsize) < 200*1024*1024LL)
 			{
-				eDebug("[eDVBServicePlay] timeshift not enough diskspace for timeshift! (less than 200MB)");
+				if (lowSpacePath != tspath)
+				{
+					eDebug("[eDVBServicePlay] timeshift not enough diskspace for timeshift in %s! (less than 200MB)", tspath.c_str());
+					lowSpacePath = tspath;
+				}
 				return -3;
 			}
+			lowSpacePath.clear();
 		}
 		ptr = this;
 		return 0;

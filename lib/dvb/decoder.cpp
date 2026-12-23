@@ -427,13 +427,6 @@ eDVBVideo::eDVBVideo(eDVBDemux *demux, int dev, bool fcc_enable)
 	}
 #endif
 
-	// zapmodeDM "hold" mode check moved after basic initialization
-	std::string zapmodeDM = eConfigManager::getConfigValue("config.misc.zapmodeDM");
-	if (zapmodeDM == "hold")
-	{
-		// Additional "hold" mode specific initialization could go here if needed
-	}
-
 	if (m_close_invalidates_attributes < 0)
 	{
 		/*

@@ -37,6 +37,9 @@ public:
 	void getLastServiceName(std::string &SWIG_OUTPUT);
 	void getLastServiceRef(std::string &SWIG_OUTPUT);
 
+		/* true when the last added service is not in the channel list yet */
+	int isLastServiceNew();
+
 	int getError();
 
 	void clear();

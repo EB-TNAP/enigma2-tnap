@@ -207,6 +207,13 @@ void eComponentScan::getLastServiceRef(std::string &string)
 	m_scan->getLastServiceRef(string);
 }
 
+int eComponentScan::isLastServiceNew()
+{
+	if (!m_scan)
+		return 0;
+	return m_scan->isLastServiceNew();
+}
+
 RESULT eComponentScan::getFrontend(ePtr<iDVBFrontend> &fe)
 {
 	if (m_scan)

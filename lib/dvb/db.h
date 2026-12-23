@@ -167,6 +167,7 @@ public:
 	RESULT removeChannel(const eDVBChannelID &id);
 
 	RESULT getChannelFrontendData(const eDVBChannelID &id, ePtr<iDVBFrontendParameters> &parm);
+	bool hasEquivalentService(const eServiceReferenceDVB &reference, const iDVBFrontendParameters *feparm);
 
 	RESULT addService(const eServiceReferenceDVB &referenc, eDVBService *service);
 	RESULT addOrUpdateService(const eServiceReferenceDVB &referenc, eDVBService *service);

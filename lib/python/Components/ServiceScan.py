@@ -746,10 +746,14 @@ class ScanReport:
 		except:
 			pass
 
-	def finish(self, channels, tv, radio, scanned, total, time_label, time_text):
+	def finish(self, channels, tv, radio, scanned, total, time_label, time_text, new=None):
 		try:
 			self.summary = [
 				("Channels found", "%s  (TV %s / Radio %s)" % (channels, tv, radio)),
+			]
+			if new is not None:
+				self.summary.append(("New channels", "%s" % new))
+			self.summary += [
 				("Transponders scanned", "%s of %s" % (scanned, total)),
 				(time_label, time_text),
 			]
@@ -1119,7 +1123,7 @@ class ServiceScan:
 					time_label = "Service scan time"
 					self.transponder.setText(_("Service Scan Time = %d Min.  %02d Sec.")  %( runtime / 60, (runtime % 60)))
 				self.text.setText(_("%d Channels ( TV = %d  Radio = %d)  %d of %d Transponders Scanned.")  %( self.foundServices, T, self.r, (self.t-1), self.tt)) 
-				self.report.finish(self.foundServices, T, self.r, (self.t-1), self.tt, time_label, time_text)
+				self.report.finish(self.foundServices, T, self.r, (self.t-1), self.tt, time_label, time_text, self.newCount)
 				self.rename = '%s/%s_%sch_%stp_%s.txt' %(self.xml_dir, self.network1, self.foundServices, self.tt, strftime("%m-%d-%Y_%H-%M-%S"))
 				os.rename(self.location,self.rename)  # ServiceScan_
 				# The HTML twin shares the final basename; written last so it
@@ -1363,6 +1367,7 @@ class ServiceScan:
 		self.rename ="" # Used for renaming created file
 		self.xml_dir = "/tmp" # Default location for created file.
 		self.r = 0  # Used to count Radio Channels
+		self.newCount = 0  # Services that were not in the channel list before this scan
 		self.network1 =""
 		self.tuner ="" # Key from blindscan used to identify tuner
 		self.freq1 ="" #Blindscan start frequency
@@ -1565,6 +1570,15 @@ class ServiceScan:
 			if newServiceRef[4] == "2" or newServiceRef[4] == "A":
 				self.r = self.r + 1
 				newServiceName += ("   (Radio #%d)" % self.r)
+		# Mark what the channel list did not hold before this scan. The scan
+		# engine answers this itself, so the mark always agrees with what it
+		# files under "Last Scanned".
+		try:
+			if self.scan.isLastServiceNew():
+				self.newCount += 1
+				newServiceName += "   (%s)" % _("NEW")
+		except:
+			pass
 		try:
 			try:
 				if BOX_MODEL == "edision":

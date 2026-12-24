@@ -10,6 +10,7 @@
 #include <lib/dvb/frontendparms.h>
 #include <lib/dvb/si2166readback.h>
 #include <lib/dvb/avl62x1readback.h>
+#include <lib/dvb/narrowcarriersearch.h>
 
 class eDVBFrontendParameters: public iDVBFrontendParameters
 {
@@ -124,6 +125,10 @@ private:
 	int m_chipReadTries = 0;
 	void applyChipReadback(struct dtv_property *props, unsigned int count);
 	ePtr<eTimer> m_timeout, m_tuneTimer;
+	NarrowCarrierSearch m_narrow; // retunes either side of a narrow carrier that does not lock
+	ePtr<eTimer> m_narrowTimer;
+	bool narrowSearchWanted() const;
+	void narrowStep();  // called by m_narrowTimer
 
 	eSecCommandList m_sec_sequence;
 

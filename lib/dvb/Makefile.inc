@@ -82,6 +82,7 @@ dvbinclude_HEADERS = \
 	dvb/rotor_calc.h \
 	dvb/scan.h \
 	dvb/sec.h \
+	dvb/narrowcarriersearch.h \
 	dvb/si2166readback.h \
 	dvb/specs.h \
 	dvb/subtitle.h \

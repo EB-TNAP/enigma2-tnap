@@ -101,6 +101,20 @@ static bool tuneReadbackDebug(int fd, int dvbid, unsigned int req_freq, unsigned
 	return p[1].u.data != 0 && freq_diff > stale_limit;
 }
 
+/* The receiver's name from /proc/stb/info/boxtype, read once. */
+static const std::string &receiverBoxtype()
+{
+	static std::string boxtype;
+	static bool boxtypeRead = false;
+	if (!boxtypeRead)
+	{
+		boxtypeRead = true;
+		boxtype = CFile::read("/proc/stb/info/boxtype");
+		boxtype.erase(boxtype.find_last_not_of(" \t\r\n") + 1);
+	}
+	return boxtype;
+}
+
 // Define DTV_STAT_MODCOD if not defined in the DVB API
 #ifndef DTV_STAT_MODCOD
 #define DTV_STAT_MODCOD 92
@@ -753,6 +767,9 @@ eDVBFrontend::eDVBFrontend(const char *devicenodename, int fe, int &ok, bool sim
 	m_tuneTimer = eTimer::create(eApp);
 	CONNECT(m_tuneTimer->timeout, eDVBFrontend::tuneLoop);
 
+	m_narrowTimer = eTimer::create(eApp);
+	CONNECT(m_narrowTimer->timeout, eDVBFrontend::narrowStep);
+
 	for (int i=0; i<eDVBFrontend::NUM_DATA_ENTRIES; ++i)
 		m_data[i] = -1;
 
@@ -993,6 +1010,8 @@ int eDVBFrontend::closeFrontend(bool force, bool no_delayed)
 		setTone(iDVBFrontend::toneOff);
 		setVoltage(iDVBFrontend::voltageOff);
 		m_tuneTimer->stop();
+		m_narrowTimer->stop();
+		m_narrow.stop();
 
 		if (m_sec && !m_simulate)
 			m_sec->setRotorMoving(m_slotid, false);
@@ -1112,6 +1131,13 @@ void eDVBFrontend::feEvent(int w)
 			eDebug("[eDVB-#869-Frontend%d] fe event: Not Locked!!!", m_dvbid);
 			if (m_tuning) {
 				state = stateTuning;
+				if ((event.status & FE_TIMEDOUT) && m_narrow.active() && m_narrow.firstRound())
+				{
+					/* the driver gave up at this offset: go on to the next one now */
+					m_narrowTimer->start(0, true);
+					++m_tuning;
+					continue;
+				}
 				if (event.status & FE_TIMEDOUT) {
 					eDebug("[eDVBFrontend%d] FE_TIMEDOUT! ..abort", m_dvbid);
 					if (m_blindscan)
@@ -1130,6 +1156,13 @@ void eDVBFrontend::feEvent(int w)
 					sec_fe->m_data[CSW] = sec_fe->m_data[UCSW] = sec_fe->m_data[TONEBURST] = -1; // reset diseqc
 			}
 		}
+		if (state == stateLock && m_narrow.active())
+		{
+			m_narrowTimer->stop();
+			if (m_narrow.offset())
+				eDebug("[eDVBFrontend%d] narrow carrier locked %+d kHz from the stored frequency", m_dvbid, m_narrow.offset());
+			m_narrow.locked();
+		}
 		if (m_state != state)
 		{
 			m_state = state;
@@ -1138,8 +1171,31 @@ void eDVBFrontend::feEvent(int w)
 	}
 }
 
+/*
+ * Whether a narrow carrier that does not lock is looked for either side of
+ * its stored frequency (narrowcarriersearch.h). Only where it was measured:
+ * the Si2166D inputs of the SF8008 and the Ustym 4K Pro, whose driver
+ * programs the tuner in kHz for these carriers.
+ */
+bool eDVBFrontend::narrowSearchWanted() const
+{
+	int bus = 0, address = 0;
+	return !m_simulate && !m_blindscan && si2166readback::wiring(receiverBoxtype().c_str(), m_description, m_dvbid, bus, address);
+}
+
+void eDVBFrontend::narrowStep()
+{
+	if (m_state != stateTuning || !m_tuning || !m_narrow.active())
+		return;
+	m_narrow.next();
+	eDebug("[eDVBFrontend%d] narrow carrier: no lock, trying %+d kHz", m_dvbid, m_narrow.offset());
+	setFrontend(true);
+}
+
 void eDVBFrontend::timeout()
 {
+	m_narrowTimer->stop();
+	m_narrow.stop();
 	m_tuning = 0;
 	if (m_state == stateTuning)
 	{
@@ -1848,14 +1904,7 @@ void eDVBFrontend::getFrontendStatus(ePtr<iDVBFrontendStatus> &dest)
  */
 void eDVBFrontend::applyChipReadback(struct dtv_property *props, unsigned int count)
 {
-	static std::string boxtype;
-	static bool boxtypeRead = false;
-	if (!boxtypeRead)
-	{
-		boxtypeRead = true;
-		boxtype = CFile::read("/proc/stb/info/boxtype");
-		boxtype.erase(boxtype.find_last_not_of(" \t\r\n") + 1);
-	}
+	const std::string &boxtype = receiverBoxtype();
 	int bus = 0, address = 0;
 	const bool si2166 = si2166readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address);
 	if (!si2166 && !avl62x1readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address))
@@ -2606,7 +2655,7 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 				default:
 				case eDVBFrontendParametersSatellite::RollOff_auto: rolloff = ROLLOFF_AUTO; break;
 			}
-			p[cmdseq.num].cmd = DTV_FREQUENCY, p[cmdseq.num].u.data = satfrequency, cmdseq.num++;
+			p[cmdseq.num].cmd = DTV_FREQUENCY, p[cmdseq.num].u.data = satfrequency + m_narrow.offset(), cmdseq.num++;
 			p[cmdseq.num].cmd = DTV_MODULATION, p[cmdseq.num].u.data = modulation, cmdseq.num++;
 			p[cmdseq.num].cmd = DTV_SYMBOL_RATE, p[cmdseq.num].u.data = parm.symbol_rate, cmdseq.num++;
 
@@ -2919,6 +2968,8 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 			timeout(); // stateTuning -> stateFailed, scan skips this tp
 			return;
 		}
+		if (m_narrow.active())
+			m_narrowTimer->start(m_narrow.dwell(), true);
 	}
 }
 
@@ -2998,6 +3049,8 @@ RESULT eDVBFrontend::tune(const iDVBFrontendParameters &where, bool blindscan)
 	eDebugNoSimulate("[eDVBFrontend%d] tune", m_dvbid);
 
 	m_timeout->stop();
+	m_narrowTimer->stop();
+	m_narrow.stop();
 
 	int res=0;
 
@@ -3058,6 +3111,7 @@ RESULT eDVBFrontend::tune(const iDVBFrontendParameters &where, bool blindscan)
 			res = -EINVAL;
 			goto tune_error;
 		}
+		m_narrow.start(feparm.symbol_rate, feparm.symbol_rate < (unsigned int)NarrowCarrierSearch::maximumRate && narrowSearchWanted());
 		if (m_rotor_mode != feparm.no_rotor_command_on_tune && !feparm.no_rotor_command_on_tune)
 		{
 			eDVBFrontend *sec_fe = this;

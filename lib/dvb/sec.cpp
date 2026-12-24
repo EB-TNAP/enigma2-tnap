@@ -410,6 +410,21 @@ bool need_turn_fast(int turn_speed)
 			eDebug(x); \
 	} while(0)
 
+/*
+ * The tuner frequency for a transponder. It was always rounded to the
+ * nearest 125 kHz, the step of early tuners, which puts it up to 62 kHz
+ * beside the carrier. A demodulator finds a wide carrier there without
+ * trouble. A narrow one it does not: a 149 ksym/s carrier measured on a
+ * Si2166D locks only within 40 kHz. Below 1 Msym/s the frequency is passed
+ * on as it is.
+ */
+static inline int tunerFrequency(int local, unsigned int symbol_rate)
+{
+	if (symbol_rate && symbol_rate < 1000000)
+		return local;
+	return ((((local * 2) / 125) + 1) / 2) * 125;
+}
+
 RESULT eDVBSatelliteEquipmentControl::prepare(iDVBFrontend &frontend, const eDVBFrontendParametersSatellite &sat, int &frequency, int slot_id, unsigned int tunetimeout)
 {
 	bool simulate = ((eDVBFrontend*)&frontend)->is_simulate();
@@ -539,7 +554,7 @@ RESULT eDVBSatelliteEquipmentControl::prepare(iDVBFrontend &frontend, const eDVB
 			{
 				// calc Frequency
 				int local = absdiff(sat.frequency, lof);
-				frequency = ((((local * 2) / 125) + 1) / 2) * 125;
+				frequency = tunerFrequency(local, sat.symbol_rate);
 				frontend.setData(eDVBFrontend::FREQ_OFFSET, sat.frequency - frequency);
 
 				/* C-band band-stacked LNB (5150/5750 MHz): polarisation selects
@@ -555,7 +570,7 @@ RESULT eDVBSatelliteEquipmentControl::prepare(iDVBFrontend &frontend, const eDVB
 						voltage = VOLTAGE(18);
 					}
 					int local = absdiff(sat.frequency, lof);
-					frequency = ((((local * 2) / 125) + 1) / 2) * 125;
+					frequency = tunerFrequency(local, sat.symbol_rate);
 					frontend.setData(eDVBFrontend::FREQ_OFFSET, sat.frequency - frequency);
 				}
 				else if (voltage_mode == eDVBSatelliteSwitchParameters::_0V)

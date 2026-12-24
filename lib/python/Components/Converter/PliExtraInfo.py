@@ -7,7 +7,7 @@ from Components.Element import cached
 from Components.Converter.Converter import Converter
 from Components.Converter.Poll import Poll
 from Tools.GetEcmInfo import GetEcmInfo, getCaidData
-from Tools.Transponder import ConvertToHumanReadable
+from Tools.Transponder import ConvertToHumanReadable, satelliteFrontendData
 
 
 CODEC_NAMES = {  # Stream type to codec mapping.
@@ -445,7 +445,7 @@ class PliExtraInfo(Converter, Poll):
 		if self.feDataUpdate:
 			feinfo = service.frontendInfo()
 			if feinfo:
-				self.feRaw = feinfo.getAll(config.usage.infobar_frontend_source.value == "settings")
+				self.feRaw = satelliteFrontendData(feinfo, config.usage.infobar_frontend_source.value == "settings")
 				if self.feRaw:
 					self.feData = ConvertToHumanReadable(self.feRaw)
 		feRaw = self.feRaw

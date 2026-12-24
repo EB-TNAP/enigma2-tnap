@@ -10,7 +10,8 @@ from Components.ActionMap import ActionMap
 from Components.NimManager import nimmanager, getConfigSatlist
 from Components.config import config, ConfigSelection, ConfigSubsection, configfile, ACTIONKEY_RIGHT
 from Components.TuneTest import Tuner
-from Tools.Transponder import getChannelNumber, channel2frequency
+from Components.SystemInfo import BoxInfo
+from Tools.Transponder import getChannelNumber, channel2frequency, satelliteFrontendData, satelliteScanChoices
 from Tools.BoundFunction import boundFunction
 from Screens.Screen import Screen # for services found class
 from Components.Sources.StaticText import StaticText
@@ -654,7 +655,7 @@ class Satfinder(ScanSetup, ServiceScan):
 		self.initcomplete = False
 		service = session and session.nav.getCurrentService()
 		feinfo = service and service.frontendInfo()
-		self.frontendData = feinfo and feinfo.getAll(True)
+		self.frontendData = satelliteFrontendData(feinfo)
 		del feinfo
 		del service
 
@@ -693,7 +694,8 @@ class Satfinder(ScanSetup, ServiceScan):
 
 		ScanSetup.__init__(self, session)
 		self.entryChanged = self.newConfig
-		self.setTitle(_("Signal finder") + " for " + BOX_MODEL + " " + BOX_NAME)
+		receiver = "Dreamone" if BoxInfo.getItem("machinebuild") == "dreamone" else " ".join(part for part in (BOX_MODEL, BOX_NAME) if part)
+		self.setTitle(_("Signal finder for %s") % receiver if receiver else _("Signal finder"))
 		self["Frontend"] = FrontendStatus(frontend_source=lambda: self.frontend, update_interval=100)
 		self["key_blue"] = StaticText("")
 		self["key_yellow"] = StaticText("")
@@ -1280,6 +1282,7 @@ class Satfinder(ScanSetup, ServiceScan):
 
 			if self.tuning_type.value == "single_transponder":
 				if nim.canBeCompatible("DVB-S2"):
+					satelliteScanChoices(self.scan_sat, nim)
 					self.systemEntry = (_('System'), self.scan_sat.system)
 					self.list.append(self.systemEntry)
 				else:
@@ -1291,7 +1294,7 @@ class Satfinder(ScanSetup, ServiceScan):
 				self.list.append((_('Inversion'), self.scan_sat.inversion))
 				if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S:
 					self.list.append((_("FEC"), self.scan_sat.fec))
-				elif self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+				else:
 					self.list.append((_("FEC"), self.scan_sat.fec_s2))
 					self.modulationEntry = (_('Modulation'), self.scan_sat.modulation)
 					self.list.append(self.modulationEntry)
@@ -1920,7 +1923,7 @@ class Satfinder(ScanSetup, ServiceScan):
 			return
 		satpos = int(self.tuning_sat.value)
 		if self.tuning_type.value == "single_transponder":
-			if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+			if self.scan_sat.system.value != eDVBFrontendParametersSatellite.System_DVB_S:
 				fec = self.scan_sat.fec_s2.value
 			else:
 				fec = self.scan_sat.fec.value

@@ -8,7 +8,7 @@ from Components.SystemInfo import BoxInfo
 from Components.ConfigList import ConfigListScreen
 from Components.NimManager import nimmanager, getConfigSatlist
 from Components.Label import Label
-from Tools.Transponder import getChannelNumber, supportedChannels, channel2frequency
+from Tools.Transponder import getChannelNumber, supportedChannels, channel2frequency, satelliteFrontendData, satelliteScanChoices, SATELLITE_SYSTEMS, SATELLITE_S2X_FEC, SATELLITE_S2X_MODULATION, SATELLITE_S2X_ROLLOFF
 from Tools.Directories import fileExists
 from Screens.InfoBar import InfoBar
 from Screens.MessageBox import MessageBox
@@ -617,7 +617,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 		frontendData = None
 		if self.service is not None:
 			self.feinfo = self.service.frontendInfo()
-			frontendData = self.feinfo and self.feinfo.getAll(True)
+			frontendData = satelliteFrontendData(self.feinfo)
 
 		self.ter_channel_input = False
 		self.ter_tnumber = None
@@ -715,6 +715,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 			if self.scan_type.value == "single_transponder":
 				self.updateSatList()
 				if nim.isCompatible("DVB-S2"):
+					satelliteScanChoices(self.scan_sat, nim)
 					self.systemEntry = (_('System'), self.scan_sat.system)
 					self.list.append(self.systemEntry)
 				else:
@@ -727,7 +728,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 				self.list.append((_('Polarization'), self.scan_sat.polarization))
 				if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S:
 					self.list.append((_("FEC"), self.scan_sat.fec))
-				elif self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+				else:
 					self.list.append((_("FEC"), self.scan_sat.fec_s2))
 					self.modulationEntry = (_('Modulation'), self.scan_sat.modulation)
 					self.list.append(self.modulationEntry)
@@ -877,7 +878,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 			cur == self.preDefSatList or \
 			cur == self.TerrestrialRegionEntry or \
 			cur == self.TerrestrialCompleteEntry or \
-			(self.modulationEntry and self.systemEntry[1].value == eDVBFrontendParametersSatellite.System_DVB_S2 and cur == self.modulationEntry):
+			(self.modulationEntry and self.systemEntry[1].value != eDVBFrontendParametersSatellite.System_DVB_S and cur == self.modulationEntry):
 			self.createSetup()
 		elif cur == self.is_id_boolEntry:
 			if self.is_id_boolEntry[1].value:
@@ -955,7 +956,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 				defaultSat["inversion"] = frontendData.get("inversion", eDVBFrontendParametersSatellite.Inversion_Unknown)
 				defaultSat["symbolrate"] = frontendData.get("symbol_rate", 0) // 1000
 				defaultSat["polarization"] = frontendData.get("polarization", eDVBFrontendParametersSatellite.Polarisation_Horizontal)
-				if defaultSat["system"] == eDVBFrontendParametersSatellite.System_DVB_S2:
+				if defaultSat["system"] != eDVBFrontendParametersSatellite.System_DVB_S:
 					defaultSat["fec_s2"] = frontendData.get("fec_inner", eDVBFrontendParametersSatellite.FEC_Auto)
 					defaultSat["rolloff"] = frontendData.get("rolloff", eDVBFrontendParametersSatellite.RollOff_alpha_0_35)
 					defaultSat["pilot"] = frontendData.get("pilot", eDVBFrontendParametersSatellite.Pilot_Unknown)
@@ -1038,9 +1039,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 		self.scan_ber.enabled = False
 
 		# sat
-		self.scan_sat.system = ConfigSelection(default=defaultSat["system"], choices=[
-			(eDVBFrontendParametersSatellite.System_DVB_S, "DVB-S"),
-			(eDVBFrontendParametersSatellite.System_DVB_S2, "DVB-S2")])
+		self.scan_sat.system = ConfigSelection(default=defaultSat["system"], choices=list(SATELLITE_SYSTEMS.items()))
 		self.scan_sat.frequency = ConfigFloat(default=[defaultSat["frequency"], defaultSat.get("frequency_khz", 0)], limits=[(1, 99999), (0, 999)])
 		self.scan_sat.inversion = ConfigSelection(default=defaultSat["inversion"], choices=[
 			(eDVBFrontendParametersSatellite.Inversion_Off, _("Off")),
@@ -1071,17 +1070,17 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 			(eDVBFrontendParametersSatellite.FEC_6_7, "6/7"),
 			(eDVBFrontendParametersSatellite.FEC_7_8, "7/8"),
 			(eDVBFrontendParametersSatellite.FEC_8_9, "8/9"),
-			(eDVBFrontendParametersSatellite.FEC_9_10, "9/10")])
+			(eDVBFrontendParametersSatellite.FEC_9_10, "9/10"), *SATELLITE_S2X_FEC.items()])
 		self.scan_sat.modulation = ConfigSelection(default=defaultSat["modulation"], choices=[
 			(eDVBFrontendParametersSatellite.Modulation_QPSK, "QPSK"),
 			(eDVBFrontendParametersSatellite.Modulation_8PSK, "8PSK"),
 			(eDVBFrontendParametersSatellite.Modulation_16APSK, "16APSK"),
-			(eDVBFrontendParametersSatellite.Modulation_32APSK, "32APSK")])
+			(eDVBFrontendParametersSatellite.Modulation_32APSK, "32APSK"), *SATELLITE_S2X_MODULATION.items()])
 		self.scan_sat.rolloff = ConfigSelection(default=defaultSat.get("rolloff", eDVBFrontendParametersSatellite.RollOff_alpha_0_35), choices=[
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_35, "0.35"),
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_25, "0.25"),
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_20, "0.20"),
-			(eDVBFrontendParametersSatellite.RollOff_auto, _("Auto"))])
+			(eDVBFrontendParametersSatellite.RollOff_auto, _("Auto")), *SATELLITE_S2X_ROLLOFF.items()])
 		self.scan_sat.pilot = ConfigSelection(default=defaultSat.get("pilot", eDVBFrontendParametersSatellite.Pilot_Unknown), choices=[
 			(eDVBFrontendParametersSatellite.Pilot_Off, _("Off")),
 			(eDVBFrontendParametersSatellite.Pilot_On, _("On")),
@@ -1534,7 +1533,7 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 		default = None
 		if orbpos is not None:
 			list = []
-			if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+			if self.scan_sat.system.value != eDVBFrontendParametersSatellite.System_DVB_S:
 				fec = self.scan_sat.fec_s2.value
 			else:
 				fec = self.scan_sat.fec.value
@@ -1571,9 +1570,13 @@ class ScanSetup(ConfigListScreen, Screen, CableTransponderSearchSupport, Terrest
 	def humanReadableTransponder(self, tp):
 		if tp[3] in range(4) and tp[4] in range(11):
 			pol_list = ['H', 'V', 'L', 'R']
-			fec_list = ['Auto', '1/2', '2/3', '3/4', '5/6', '7/8', '8/9', '3/5', '4/5', '9/10', 'None']
-			tp_text = str(tp[1] // 1000) + " " + pol_list[tp[3]] + " " + str(tp[2] // 1000) + " " + fec_list[tp[4]]
-			if tp[5] == eDVBFrontendParametersSatellite.System_DVB_S2:
+			fec_labels = dict(enumerate(('Auto', '1/2', '2/3', '3/4', '5/6', '7/8', '8/9', '3/5', '4/5', '9/10', '6/7')))
+			fec_labels[eDVBFrontendParametersSatellite.FEC_None] = 'None'
+			fec_labels.update(SATELLITE_S2X_FEC)
+			tp_text = f"{tp[1] // 1000} {pol_list[tp[3]]} {tp[2] // 1000} {fec_labels.get(tp[4], '')}"
+			if tp[5] == eDVBFrontendParametersSatellite.System_DVB_S2X:
+				tp_text += " DVB-S2X"
+			if tp[5] != eDVBFrontendParametersSatellite.System_DVB_S:
 				if tp[10] > eDVBFrontendParametersSatellite.No_Stream_Id_Filter:
 					tp_text = ("%s MIS %d") % (tp_text, tp[10])
 				if tp[12] > 0:

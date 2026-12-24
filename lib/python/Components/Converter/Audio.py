@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import print_function
+from Tools.Transponder import SATELLITE_SYSTEMS
 from Components.Converter.Converter import Converter
 from enigma import iServiceInformation, eTimer
 from Components.Element import cached
@@ -313,8 +314,8 @@ class Audio(Converter, object):
 		tunerType = ""
 		if isinstance(transponder, dict):
 			tunerType = transponder['tuner_type']
-			if tunerType == "DVB-S" and transponder['system'] == 1:
-				tunerType = "DVB-S2"
+			if tunerType == "DVB-S":
+				tunerType = SATELLITE_SYSTEMS.get(transponder.get("system"), tunerType)
 		return tunerType
 
 	@cached

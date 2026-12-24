@@ -20,6 +20,7 @@
 from Components.Converter.Converter import Converter
 from enigma import iServiceInformation, iPlayableService, iPlayableServicePtr, eServiceReference, eServiceCenter, eTimer, getBestPlayableServiceReference
 from Components.Element import cached
+from Tools.Transponder import SATELLITE_SYSTEMS, SATELLITE_S2X_FEC, SATELLITE_S2X_MODULATION, satelliteFrontendData
 from Components.config import config
 import NavigationInstance
 try:
@@ -211,7 +212,7 @@ class ServiceName2(Converter):
 			if ref:
 				self.tpdata = ref and info.getInfoObject(ref, iServiceInformation.sTransponderData)
 			else:
-				self.tpdata = info.getInfoObject(iServiceInformation.sTransponderData)
+				self.tpdata = satelliteFrontendData(self.source.service.frontendInfo()) or info.getInfoObject(iServiceInformation.sTransponderData)
 			if not isinstance(self.tpdata, dict):
 				self.tpdata = None
 				return result
@@ -247,7 +248,7 @@ class ServiceName2(Converter):
 				case "s":  # System (dvb-s/s2/c/t).
 					if type == "DVB-S":
 						x = self.tpdata.get("system", 0)
-						result += x in list(range(2)) and {0: "DVB-S", 1: "DVB-S2"}[x] or ""
+						result += SATELLITE_SYSTEMS.get(x, "")
 					else:
 						result += type
 				case "F":  # Frequency (dvb-s/s2/c/t) in KHz.
@@ -259,7 +260,7 @@ class ServiceName2(Converter):
 				case "f":  # FEC_inner (dvb-s/s2/c/t).
 					if type in ("DVB-S", "DVB-C"):
 						x = self.tpdata.get("fec_inner", 15)
-						result += x in list(range(10)) + [15] and {0: "Auto", 1: "1/2", 2: "2/3", 3: "3/4", 4: "5/6", 5: "7/8", 6: "8/9", 7: "3/5", 8: "4/5", 9: "9/10", 15: "None"}[x] or ""
+						result += {0: "Auto", 1: "1/2", 2: "2/3", 3: "3/4", 4: "5/6", 5: "7/8", 6: "8/9", 7: "3/5", 8: "4/5", 9: "9/10", 10: "6/7", 15: "None", **SATELLITE_S2X_FEC}.get(x, "")
 					elif type == "DVB-T":
 						x = self.tpdata.get("code_rate_lp", 5)
 						result += x in list(range(6)) and {0: "1/2", 1: "2/3", 2: "3/4", 3: "5/6", 4: "7/8", 5: "Auto"}[x] or ""
@@ -280,7 +281,7 @@ class ServiceName2(Converter):
 				case "M":  # Modulation (dvb-s/s2/c).
 					x = self.tpdata.get("modulation", 1)
 					if type == "DVB-S":
-						result += x in list(range(4)) and {0: "Auto", 1: "QPSK", 2: "8PSK", 3: "QAM16"}[x] or ""
+						result += {0: "Auto", 1: "QPSK", 2: "8PSK", 3: "QAM16", 4: "16APSK", 5: "32APSK", **SATELLITE_S2X_MODULATION}.get(x, "")
 					elif type == "DVB-C":
 						result += x in list(range(6)) and {0: "Auto", 1: "QAM16", 2: "QAM32", 3: "QAM64", 4: "QAM128", 5: "QAM256"}[x] or ""
 				case "p":  # Polarization (dvb-s/s2).

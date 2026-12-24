@@ -4,6 +4,62 @@ from Components.NimManager import nimmanager
 from Components.config import config
 
 
+SATELLITE_SYSTEMS = {
+	eDVBFrontendParametersSatellite.System_DVB_S: "DVB-S",
+	eDVBFrontendParametersSatellite.System_DVB_S2: "DVB-S2",
+	eDVBFrontendParametersSatellite.System_DVB_S2X: "DVB-S2X",
+}
+SATELLITE_S2X_FEC = {
+	eDVBFrontendParametersSatellite.FEC_13_45: "13/45",
+	eDVBFrontendParametersSatellite.FEC_9_20: "9/20",
+	eDVBFrontendParametersSatellite.FEC_8_15: "8/15",
+	eDVBFrontendParametersSatellite.FEC_11_20: "11/20",
+	eDVBFrontendParametersSatellite.FEC_5_9: "5/9",
+	eDVBFrontendParametersSatellite.FEC_26_45: "26/45",
+	eDVBFrontendParametersSatellite.FEC_28_45: "28/45",
+	eDVBFrontendParametersSatellite.FEC_23_36: "23/36",
+	eDVBFrontendParametersSatellite.FEC_25_36: "25/36",
+	eDVBFrontendParametersSatellite.FEC_32_45: "32/45",
+	eDVBFrontendParametersSatellite.FEC_13_18: "13/18",
+	eDVBFrontendParametersSatellite.FEC_11_15: "11/15",
+	eDVBFrontendParametersSatellite.FEC_7_9: "7/9",
+	eDVBFrontendParametersSatellite.FEC_77_90: "77/90",
+}
+SATELLITE_S2X_MODULATION = {
+	eDVBFrontendParametersSatellite.Modulation_8APSK_L: "8APSK-L",
+	eDVBFrontendParametersSatellite.Modulation_16APSK_L: "16APSK-L",
+	eDVBFrontendParametersSatellite.Modulation_32APSK_L: "32APSK-L",
+}
+SATELLITE_S2X_ROLLOFF = {
+	eDVBFrontendParametersSatellite.RollOff_alpha_0_15: "0.15",
+	eDVBFrontendParametersSatellite.RollOff_alpha_0_10: "0.10",
+	eDVBFrontendParametersSatellite.RollOff_alpha_0_05: "0.05",
+}
+
+
+def satelliteScanChoices(scanSat, nim):
+	choices = list(SATELLITE_SYSTEMS.items())
+	if nim.description != "Si2166D" and not nim.canBeCompatible("DVB-S2X"):
+		choices.pop()
+	scanSat.system.setChoices(choices, default=eDVBFrontendParametersSatellite.System_DVB_S2)
+	s2x = scanSat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2X
+	for selection, extended in ((scanSat.fec_s2, SATELLITE_S2X_FEC),
+			(scanSat.modulation, SATELLITE_S2X_MODULATION), (scanSat.rolloff, SATELLITE_S2X_ROLLOFF)):
+		base = [(key, label) for key, label in selection.getSelectionList() if key not in extended]
+		selection.setChoices(base + list(extended.items()) if s2x else base)
+
+
+def satelliteFrontendData(frontend, configured=True):
+	if not frontend:
+		return None
+	data = frontend.getAll(configured)
+	if configured and data and data.get("tuner_type") == "DVB-S":
+		live = frontend.getAll(False)
+		if live and live.get("system") == eDVBFrontendParametersSatellite.System_DVB_S2X:
+			return {**data, **{key: live[key] for key in ("system", "fec_inner", "modulation", "rolloff", "pilot") if key in live}}
+	return data
+
+
 def orbpos(pos):
 	return pos > 3600 and "N/A" or "%d.%d\xb0%s" % (pos > 1800 and ((3600 - pos) // 10, (3600 - pos) % 10, "W") or (pos // 10, pos % 10, "E"))
 
@@ -96,14 +152,15 @@ def ConvertToHumanReadable(tp, tunertype=None):
 			eDVBFrontendParametersSatellite.FEC_6_7: "6/7",
 			eDVBFrontendParametersSatellite.FEC_7_8: "7/8",
 			eDVBFrontendParametersSatellite.FEC_8_9: "8/9",
-			eDVBFrontendParametersSatellite.FEC_9_10: "9/10"}.get(tp.get("fec_inner"))
+			eDVBFrontendParametersSatellite.FEC_9_10: "9/10",
+			**SATELLITE_S2X_FEC}.get(tp.get("fec_inner"))
 		ret["modulation"] = {
 			eDVBFrontendParametersSatellite.Modulation_Auto: _("Auto"),
 			eDVBFrontendParametersSatellite.Modulation_QPSK: "QPSK",
 			eDVBFrontendParametersSatellite.Modulation_QAM16: "QAM16",
 			eDVBFrontendParametersSatellite.Modulation_8PSK: "8PSK",
 			eDVBFrontendParametersSatellite.Modulation_16APSK: "16APSK",
-			eDVBFrontendParametersSatellite.Modulation_32APSK: "32APSK"}.get(tp.get("modulation"))
+			eDVBFrontendParametersSatellite.Modulation_32APSK: "32APSK", **SATELLITE_S2X_MODULATION}.get(tp.get("modulation"))
 		ret["orbital_position"] = nimmanager.getSatName(int(tp.get("orbital_position")))
 		ret["orb_pos"] = orbpos(int(tp.get("orbital_position")))
 		ret["polarization"] = {
@@ -116,15 +173,13 @@ def ConvertToHumanReadable(tp, tunertype=None):
 			eDVBFrontendParametersSatellite.Polarisation_Vertical: "V",
 			eDVBFrontendParametersSatellite.Polarisation_CircularLeft: "L",
 			eDVBFrontendParametersSatellite.Polarisation_CircularRight: "R"}.get(tp.get("polarization"))
-		ret["system"] = {
-			eDVBFrontendParametersSatellite.System_DVB_S: "DVB-S",
-			eDVBFrontendParametersSatellite.System_DVB_S2: "DVB-S2"}.get(tp.get("system"))
-		if ret["system"] == "DVB-S2":
+		ret["system"] = SATELLITE_SYSTEMS.get(tp.get("system"))
+		if ret["system"] in ("DVB-S2", "DVB-S2X"):
 			ret["rolloff"] = {
 				eDVBFrontendParametersSatellite.RollOff_alpha_0_35: "0.35",
 				eDVBFrontendParametersSatellite.RollOff_alpha_0_25: "0.25",
 				eDVBFrontendParametersSatellite.RollOff_alpha_0_20: "0.20",
-				eDVBFrontendParametersSatellite.RollOff_auto: _("Auto")}.get(tp.get("rolloff"))
+				eDVBFrontendParametersSatellite.RollOff_auto: _("Auto"), **SATELLITE_S2X_ROLLOFF}.get(tp.get("rolloff"))
 			ret["pilot"] = {
 				eDVBFrontendParametersSatellite.Pilot_Unknown: _("Auto"),
 				eDVBFrontendParametersSatellite.Pilot_On: _("On"),

@@ -20,6 +20,7 @@
 # 05.08.2021 add support Python3 mod by RAED
 
 from Components.Converter.Poll import Poll
+from Tools.Transponder import SATELLITE_SYSTEMS, satelliteFrontendData
 from Components.Converter.Converter import Converter
 from enigma import iServiceInformation, iPlayableService
 from Components.config import config
@@ -276,12 +277,11 @@ class ServiceInfoEX(Poll, Converter, object):
                         self.stream['fps'] = self.getServiceInfoString(info, iServiceInformation.sFrameRate, lambda x: "%d" % ((x + 500) / 1000))
                 if self.getServiceInfoString(info, iServiceInformation.sTransferBPS, lambda x: "%d kB/s" % (x / 1024)) != "N/A":
                         self.stream['tbps'] = self.getServiceInfoString(info, iServiceInformation.sTransferBPS, lambda x: "%d kB/s" % (x / 1024))
-                self.tpdata = info.getInfoObject(iServiceInformation.sTransponderData)
+                self.tpdata = satelliteFrontendData(service.frontendInfo()) or info.getInfoObject(iServiceInformation.sTransponderData)
                 if self.tpdata:
                         self.stream['ttype'] = self.tpdata.get('tuner_type', '')
                         if self.stream['ttype'] == 'DVB-S' and service.streamed() == None:
-                                if self.tpdata.get('system', 0) == 1:
-                                        self.stream['ttype'] = 'DVB-S2'
+                                self.stream['ttype'] = SATELLITE_SYSTEMS.get(self.tpdata.get('system'), 'DVB-S')
                         elif self.stream['ttype'] == 'DVB-C' and service.streamed() == None:
                                 if self.tpdata.get('system', 0) == 1:
                                         self.stream['ttype'] = 'DVB-C2'
@@ -418,7 +418,7 @@ class ServiceInfoEX(Poll, Converter, object):
                 info = service and service.info()
                 if not info:
                         return False
-                self.tpdata = info.getInfoObject(iServiceInformation.sTransponderData)
+                self.tpdata = satelliteFrontendData(service.frontendInfo()) or info.getInfoObject(iServiceInformation.sTransponderData)
                 if self.tpdata:
                         type = self.tpdata.get('tuner_type', '')
                 else:

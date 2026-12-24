@@ -1548,7 +1548,37 @@ void eDVBScan::channelDone()
 		eWarning("[scan.cpp-#1025] the current channel's ID was not corrected - not adding channel");
 	else
 	{
-		addKnownGoodChannel(m_chid_current, m_ch_current);
+		ePtr<iDVBFrontendParameters> scanned = m_ch_current;
+		eDVBFrontendParametersSatellite sat;
+		if (type == iDVBFrontend::feSatellite && !m_ch_current->getDVBS(sat))
+		{
+			ePtr<iDVBFrontend> fe;
+			m_channel->getFrontend(fe);
+			if (fe && fe->readFrontendData(iFrontendInformation_ENUMS::lockState))
+			{
+				ePtr<iDVBTransponderData> tp;
+				fe->getTransponderData(tp, false);
+				// The tuner locked a DVB-S2X carrier that was scanned as DVB-S2: store what it
+				// found. Service identity, tuning frequency, stream IDs and scan flags stay.
+				if (tp && tp->getSystem() == eDVBFrontendParametersSatellite::System_DVB_S2X &&
+					absdiff(tp->getFrequency(), (unsigned int)sat.frequency) <= 2000 &&
+					absdiff(tp->getSymbolRate(), (unsigned int)sat.symbol_rate) <= 200000)
+				{
+					sat.system = tp->getSystem();
+					sat.modulation = tp->getModulation();
+					sat.fec = tp->getFecInner();
+					sat.pilot = tp->getPilot();
+					sat.rolloff = tp->getRolloff();
+					unsigned int flags = 0;
+					m_ch_current->getFlags(flags);
+					ePtr<eDVBFrontendParameters> detected = new eDVBFrontendParameters;
+					detected->setDVBS(sat, sat.no_rotor_command_on_tune);
+					detected->setFlags(flags);
+					scanned = detected;
+				}
+			}
+		}
+		addKnownGoodChannel(m_chid_current, scanned);
 		if (m_chid_current)
 		{
 			switch(type)

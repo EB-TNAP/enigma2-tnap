@@ -1086,7 +1086,7 @@ void eDVBFrontend::feEvent(int w)
 					eDVBFrontendParametersSatellite req;
 					oparm.getDVBS(req);
 					blindscanReadbackDebug(m_fd, m_dvbid, (unsigned int)satfrequency, (unsigned int)req.symbol_rate,
-						req.system == eDVBFrontendParametersSatellite::System_DVB_S2 ? (unsigned int)SYS_DVBS2 : (unsigned int)SYS_DVBS);
+						req.system != eDVBFrontendParametersSatellite::System_DVB_S ? (unsigned int)SYS_DVBS2 : (unsigned int)SYS_DVBS);
 				}
 			}
 			else if (m_tuning)
@@ -1098,7 +1098,7 @@ void eDVBFrontend::feEvent(int w)
 					eDVBFrontendParametersSatellite req;
 					oparm.getDVBS(req);
 					if (tuneReadbackDebug(m_fd, m_dvbid, (unsigned int)satfrequency, (unsigned int)req.symbol_rate,
-						req.system == eDVBFrontendParametersSatellite::System_DVB_S2 ? (unsigned int)SYS_DVBS2 : (unsigned int)SYS_DVBS,
+						req.system != eDVBFrontendParametersSatellite::System_DVB_S ? (unsigned int)SYS_DVBS2 : (unsigned int)SYS_DVBS,
 						req.modulation))
 					{
 						eWarning("[eDVBFrontend%d] ignoring lock: driver reports a different carrier than requested (stale transponder)", m_dvbid);
@@ -1841,6 +1841,52 @@ void eDVBFrontend::getFrontendStatus(ePtr<iDVBFrontendStatus> &dest)
 	dest = new eDVBFrontendStatus(fe);
 }
 
+/*
+ * Si2166D behind hi-dvb.ko: the driver reports the requested modulation, FEC and
+ * roll-off, not what was locked. Put the values of the chip in their place.
+ */
+void eDVBFrontend::applySi2166Readback(struct dtv_property *props, unsigned int count)
+{
+	static std::string boxtype;
+	static bool boxtypeRead = false;
+	if (!boxtypeRead)
+	{
+		boxtypeRead = true;
+		boxtype = CFile::read("/proc/stb/info/boxtype");
+		boxtype.erase(boxtype.find_last_not_of(" \t\r\n") + 1);
+	}
+	int bus = 0, address = 0;
+	if (!si2166readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address))
+		return;
+	for (unsigned int i = 0; i < count; ++i)
+		if (props[i].cmd == DTV_DELIVERY_SYSTEM && props[i].u.data != SYS_DVBS2)
+			return;
+	if (!m_si2166Reading.valid)
+	{
+		if (m_si2166Tries >= 3)
+			return;
+		++m_si2166Tries;
+		if (!si2166readback::read(bus, address, m_si2166Reading))
+		{
+			eDebug("[eDVBFrontend%d] Si2166D readback: no agreeing answer (try %d)", m_dvbid, m_si2166Tries);
+			return;
+		}
+		eDebug("[eDVBFrontend%d] Si2166D readback: modulation %u, FEC %u%s, roll-off %u%s, pilot %u", m_dvbid,
+			m_si2166Reading.modulation, m_si2166Reading.fec, m_si2166Reading.haveFec ? "" : " (not used)",
+			m_si2166Reading.rolloff, m_si2166Reading.haveRolloff ? "" : " (not used)", m_si2166Reading.pilot);
+	}
+	for (unsigned int i = 0; i < count; ++i)
+	{
+		switch (props[i].cmd)
+		{
+		case DTV_MODULATION: props[i].u.data = m_si2166Reading.modulation; break;
+		case DTV_INNER_FEC: if (m_si2166Reading.haveFec) props[i].u.data = m_si2166Reading.fec; break;
+		case DTV_ROLLOFF: if (m_si2166Reading.haveRolloff) props[i].u.data = m_si2166Reading.rolloff; break;
+		case DTV_PILOT: props[i].u.data = m_si2166Reading.pilot; break;
+		}
+	}
+}
+
 void eDVBFrontend::getTransponderData(ePtr<iDVBTransponderData> &dest, bool original)
 {
 	int type = -1;
@@ -1897,6 +1943,16 @@ void eDVBFrontend::getTransponderData(ePtr<iDVBTransponderData> &dest, bool orig
 		{
 			eDebug("[eDVBFrontend] FE_GET_PROPERTY failed: %m");
 			original = true;
+		}
+		else if (type == feSatellite)
+		{
+			if (m_state == stateLock)
+				applySi2166Readback(p, cmdseq.num);
+			else
+			{
+				m_si2166Reading = si2166readback::Reading(); // read again at the next lock
+				m_si2166Tries = 0;
+			}
 		}
 	}
 	/* MODCOD is asked for in an ioctl of its own. dvb-core rejects the ENTIRE
@@ -2474,9 +2530,10 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 		if (type == iDVBFrontend::feSatellite)
 		{
 			eDVBFrontendParametersSatellite parm{};
-			fe_rolloff_t rolloff = ROLLOFF_35;
+			// The DVB property values may be newer than the build kernel headers.
+			unsigned int rolloff = ROLLOFF_35;
 			fe_pilot_t pilot = PILOT_OFF;
-			fe_modulation_t modulation = QPSK;
+			unsigned int modulation = QPSK;
 			fe_delivery_system_t system = SYS_DVBS;
 			oparm.getDVBS(parm);
 
@@ -2484,6 +2541,7 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 			{
 				default:
 				case eDVBFrontendParametersSatellite::System_DVB_S: system = SYS_DVBS; break;
+				case eDVBFrontendParametersSatellite::System_DVB_S2X:
 				case eDVBFrontendParametersSatellite::System_DVB_S2: system = SYS_DVBS2; break;
 			}
 			int delsys_idx = cmdseq.num;
@@ -2506,6 +2564,9 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 				case eDVBFrontendParametersSatellite::Modulation_QAM16: modulation = QAM_16; break;
 				case eDVBFrontendParametersSatellite::Modulation_16APSK: modulation = APSK_16; break;
 				case eDVBFrontendParametersSatellite::Modulation_32APSK: modulation = APSK_32; break;
+				case eDVBFrontendParametersSatellite::Modulation_8APSK_L: modulation = 16; break;
+				case eDVBFrontendParametersSatellite::Modulation_16APSK_L: modulation = 17; break;
+				case eDVBFrontendParametersSatellite::Modulation_32APSK_L: modulation = 18; break;
 			}
 			/*
 			 * Vu+ Broadcom frontends (dvb-bcm*.ko, "Vuplus FE") advertise delivery
@@ -2537,6 +2598,9 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 				case eDVBFrontendParametersSatellite::RollOff_alpha_0_20: rolloff = ROLLOFF_20; break;
 				case eDVBFrontendParametersSatellite::RollOff_alpha_0_25: rolloff = ROLLOFF_25; break;
 				case eDVBFrontendParametersSatellite::RollOff_alpha_0_35: rolloff = ROLLOFF_35; break;
+				case eDVBFrontendParametersSatellite::RollOff_alpha_0_15: rolloff = 4; break;
+				case eDVBFrontendParametersSatellite::RollOff_alpha_0_10: rolloff = 5; break;
+				case eDVBFrontendParametersSatellite::RollOff_alpha_0_05: rolloff = 6; break;
 				default:
 				case eDVBFrontendParametersSatellite::RollOff_auto: rolloff = ROLLOFF_AUTO; break;
 			}
@@ -2558,6 +2622,20 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 				case eDVBFrontendParametersSatellite::FEC_8_9: p[cmdseq.num].u.data = FEC_8_9; break;
 				case eDVBFrontendParametersSatellite::FEC_9_10: p[cmdseq.num].u.data = FEC_9_10; break;
 				case eDVBFrontendParametersSatellite::FEC_None: p[cmdseq.num].u.data = FEC_NONE; break;
+				case eDVBFrontendParametersSatellite::FEC_13_45: p[cmdseq.num].u.data = 24; break;
+				case eDVBFrontendParametersSatellite::FEC_9_20: p[cmdseq.num].u.data = 20; break;
+				case eDVBFrontendParametersSatellite::FEC_8_15: p[cmdseq.num].u.data = 17; break;
+				case eDVBFrontendParametersSatellite::FEC_11_20: p[cmdseq.num].u.data = 21; break;
+				case eDVBFrontendParametersSatellite::FEC_5_9: p[cmdseq.num].u.data = 15; break;
+				case eDVBFrontendParametersSatellite::FEC_26_45: p[cmdseq.num].u.data = 25; break;
+				case eDVBFrontendParametersSatellite::FEC_28_45: p[cmdseq.num].u.data = 26; break;
+				case eDVBFrontendParametersSatellite::FEC_23_36: p[cmdseq.num].u.data = 22; break;
+				case eDVBFrontendParametersSatellite::FEC_25_36: p[cmdseq.num].u.data = 23; break;
+				case eDVBFrontendParametersSatellite::FEC_32_45: p[cmdseq.num].u.data = 27; break;
+				case eDVBFrontendParametersSatellite::FEC_13_18: p[cmdseq.num].u.data = 19; break;
+				case eDVBFrontendParametersSatellite::FEC_11_15: p[cmdseq.num].u.data = 18; break;
+				case eDVBFrontendParametersSatellite::FEC_7_9: p[cmdseq.num].u.data = 16; break;
+				case eDVBFrontendParametersSatellite::FEC_77_90: p[cmdseq.num].u.data = 28; break;
 				default:
 				case eDVBFrontendParametersSatellite::FEC_Auto: p[cmdseq.num].u.data = FEC_AUTO; break;
 			}
@@ -2911,6 +2989,8 @@ RESULT eDVBFrontend::prepare_atsc(const eDVBFrontendParametersATSC &feparm)
 
 RESULT eDVBFrontend::tune(const iDVBFrontendParameters &where, bool blindscan)
 {
+	m_si2166Reading = si2166readback::Reading();
+	m_si2166Tries = 0;
 	unsigned int timeout = 5000;
 	int type;
 	eDebugNoSimulate("[eDVBFrontend%d] tune", m_dvbid);
@@ -3312,7 +3392,7 @@ int eDVBFrontend::isCompatibleWith(ePtr<iDVBFrontendParameters> &feparm, bool is
 		}
 		can_handle_dvbs = supportsDeliverySystem(SYS_DVBS, true);
 		can_handle_dvbs2 = supportsDeliverySystem(SYS_DVBS2, true);
-		if (parm.system == eDVBFrontendParametersSatellite::System_DVB_S2 && !can_handle_dvbs2)
+		if (parm.system != eDVBFrontendParametersSatellite::System_DVB_S && !can_handle_dvbs2)
 		{
 			return 0;
 		}
@@ -3322,7 +3402,7 @@ int eDVBFrontend::isCompatibleWith(ePtr<iDVBFrontendParameters> &feparm, bool is
 		}
 		bool multistream = (static_cast<unsigned int>(parm.is_id) != NO_STREAM_ID_FILTER || (parm.pls_code & 0x3FFFF) != eDVBFrontendParametersSatellite::PLS_Default_Gold_Code ||
 					(parm.pls_mode & 3) != eDVBFrontendParametersSatellite::PLS_Gold);
-		if (parm.system == eDVBFrontendParametersSatellite::System_DVB_S2 && multistream && !is_multistream())
+		if (parm.system != eDVBFrontendParametersSatellite::System_DVB_S && multistream && !is_multistream())
 		{
 			return 0;
 		}
@@ -3487,7 +3567,7 @@ bool eDVBFrontend::setDeliverySystem(const char *type)
 	p[0].cmd = DTV_DELIVERY_SYSTEM;
 	p[0].u.data = SYS_UNDEFINED;
 
-	if (!strcmp(type, "DVB-S2"))
+	if (!strcmp(type, "DVB-S2") || !strcmp(type, "DVB-S2X"))
 	{
 		p[0].u.data = SYS_DVBS2;
 		fetype = feSatellite;

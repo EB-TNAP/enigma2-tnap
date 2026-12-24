@@ -31,20 +31,22 @@ public:
 
 	/* WARNING: do not change the order of these values, they are used to parse lamedb and satellites.xml FEC fields */
 	enum {
-		FEC_Auto=0, FEC_1_2=1, FEC_2_3=2, FEC_3_4=3, FEC_5_6=4, FEC_7_8=5, FEC_8_9=6, FEC_3_5=7, FEC_4_5=8, FEC_9_10=9, FEC_6_7=10, FEC_None=15
+		FEC_Auto=0, FEC_1_2=1, FEC_2_3=2, FEC_3_4=3, FEC_5_6=4, FEC_7_8=5, FEC_8_9=6, FEC_3_5=7, FEC_4_5=8, FEC_9_10=9, FEC_6_7=10, FEC_None=15,
+		FEC_13_45=16, FEC_9_20=17, FEC_8_15=18, FEC_11_20=19, FEC_5_9=20, FEC_26_45=21, FEC_28_45=22, FEC_23_36=23, FEC_25_36=24, FEC_32_45=25, FEC_13_18=26, FEC_11_15=27, FEC_7_9=28, FEC_77_90=29
 	};
 
 	enum {
-		System_DVB_S, System_DVB_S2
+		System_DVB_S, System_DVB_S2, System_DVB_S2X
 	};
 
 	enum {
-		Modulation_Auto, Modulation_QPSK, Modulation_8PSK, Modulation_QAM16, Modulation_16APSK, Modulation_32APSK
+		Modulation_Auto, Modulation_QPSK, Modulation_8PSK, Modulation_QAM16, Modulation_16APSK, Modulation_32APSK,
+		Modulation_8APSK_L, Modulation_16APSK_L, Modulation_32APSK_L
 	};
 
 	// dvb-s2
 	enum {
-		RollOff_alpha_0_35, RollOff_alpha_0_25, RollOff_alpha_0_20, RollOff_auto
+		RollOff_alpha_0_35, RollOff_alpha_0_25, RollOff_alpha_0_20, RollOff_auto, RollOff_alpha_0_15, RollOff_alpha_0_10, RollOff_alpha_0_05
 	};
 
 	enum {

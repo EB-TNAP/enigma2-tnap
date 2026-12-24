@@ -136,7 +136,7 @@ class ExtendedServiceInfo(Converter, object):
 			if isinstance(transponderData, float):
 				return ''
 			if 'tuner_type' in transponderData:
-				if transponderData['tuner_type'] == 'DVB-S' or transponderData['tuner_type'] == 'DVB-S2':
+				if transponderData['tuner_type'] in ('DVB-S', 'DVB-S2', 'DVB-S2X'):
 					orbital = transponderData['orbital_position']
 					orbital = int(orbital)
 					if orbital > 1800:

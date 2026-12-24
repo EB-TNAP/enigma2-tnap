@@ -18,7 +18,8 @@ from Components.ScrollLabel import ScrollLabel
 from Components.config import config, ConfigSatlist, ConfigNothing, ConfigSelection, ConfigSubsection, ConfigInteger, ConfigFloat, configfile, KEY_LEFT, KEY_RIGHT, KEY_0, getConfigListEntry, NoSave
 from Components.TuneTest import Tuner
 from Components.Pixmap import Pixmap
-from Tools.Transponder import ConvertToHumanReadable
+from Components.SystemInfo import BoxInfo
+from Tools.Transponder import ConvertToHumanReadable, satelliteFrontendData, satelliteScanChoices, SATELLITE_SYSTEMS, SATELLITE_S2X_FEC, SATELLITE_S2X_MODULATION, SATELLITE_S2X_ROLLOFF
 from skin import parameters
 from Tools.Directories import fileExists # Extra Import
 
@@ -311,7 +312,11 @@ class PositionerSetup(Screen):
 		# -> readSkin() misses every installed skin and uses self.skin below.
 		self.skin = POSITIONER_SKIN
 		self.skinName = ["TNAP_PositionerSetup"]
-		self.setTitle(_("TNAP Positioner Setup - " + BOX_NAME))
+		receiver = "Dreamone" if BoxInfo.getItem("machinebuild") == "dreamone" else BOX_NAME
+		title = _("TNAP Positioner Setup")
+		self.setTitle(f"{title} - {receiver}" if receiver else title)
+		self._satelliteLockKey = None
+		self._satelliteLockData = {}
 		self.feid = feid
 		self.oldref = self.session.nav.getCurrentlyPlayingServiceOrGroup()
 		self.oldref_stop = False
@@ -340,7 +345,7 @@ class PositionerSetup(Screen):
 			feInfo = service and service.frontendInfo()
 			if feInfo:
 				cur_info = feInfo.getTransponderData(True)
-				frontendData = feInfo.getAll(True)
+				frontendData = satelliteFrontendData(feInfo)
 				getCurrentTuner = frontendData and frontendData.get("tuner_number", None)
 				getCurrentSat = cur_info.get('orbital_position', None)
 			del feInfo
@@ -371,7 +376,7 @@ class PositionerSetup(Screen):
 					feInfo = service and service.frontendInfo()
 					if feInfo:
 						cur_pip_info = feInfo.getTransponderData(True)
-						frontendData = feInfo.getAll(True)
+						frontendData = satelliteFrontendData(feInfo)
 						getCurrentTuner = frontendData and frontendData.get("tuner_number", None)
 						getCurrentSat = cur_pip_info.get('orbital_position', None)
 						if getCurrentTuner is not None and self.feid == getCurrentTuner:
@@ -902,6 +907,9 @@ class PositionerSetup(Screen):
 			fe_data = {}
 			self.frontend.getFrontendData(fe_data)
 			self.frontend.getTransponderData(fe_data, True)
+			live = self._satelliteLockData
+			if live.get("system") == eDVBFrontendParametersSatellite.System_DVB_S2X:
+				fe_data.update({key: live[key] for key in ("system", "fec_inner", "modulation", "rolloff", "pilot") if key in live})
 			feparm = self.tuner.lastparm.getDVBS()
 			fe_data["orbital_position"] = feparm.orbital_position
 			self.statusTimer.stop()
@@ -1467,6 +1475,17 @@ class PositionerSetup(Screen):
 		self.statusTimer.start(self.UPDATE_INTERVAL, True)
 		if self.frontend:
 			self.frontend.getFrontendStatus(self.frontendStatus)
+			if self.tuner:
+				locked = self.frontendStatus.get("tuner_state") == "LOCKED"
+				lockKey = (True, getattr(self.tuner, "lastparm", None)) if locked else None
+				if lockKey != self._satelliteLockKey:
+					self._satelliteLockKey = lockKey
+					self._satelliteLockData = {}
+					if locked:
+						self.frontend.getTransponderData(self._satelliteLockData, False)
+					data = self._satelliteLockData or self.tuner.getTransponderData()
+					if data:
+						self["fec_value"].setText(ConvertToHumanReadable(data, "DVB-S").get("fec_inner") or "")
 			if self.rotor_diseqc and not self.collectingStatistics:
 				self.retuneKeepAlive()
 		if self.rotor_diseqc:
@@ -2255,7 +2274,7 @@ class TunerScreen(ConfigListScreen, Screen):
 			defaultSat["inversion"] = frontendData.get("inversion", eDVBFrontendParametersSatellite.Inversion_Unknown)
 			defaultSat["symbolrate"] = frontendData.get("symbol_rate", 0) // 1000
 			defaultSat["polarization"] = frontendData.get("polarization", eDVBFrontendParametersSatellite.Polarisation_Horizontal)
-			if defaultSat["system"] == eDVBFrontendParametersSatellite.System_DVB_S2:
+			if defaultSat["system"] != eDVBFrontendParametersSatellite.System_DVB_S:
 				defaultSat["fec_s2"] = frontendData.get("fec_inner", eDVBFrontendParametersSatellite.FEC_Auto)
 				defaultSat["rolloff"] = frontendData.get("rolloff", eDVBFrontendParametersSatellite.RollOff_alpha_0_35)
 				defaultSat["pilot"] = frontendData.get("pilot", eDVBFrontendParametersSatellite.Pilot_Unknown)
@@ -2270,9 +2289,7 @@ class TunerScreen(ConfigListScreen, Screen):
 			defaultSat["orbpos"] = frontendData.get("orbital_position", 0)
 
 		self.scan_sat = ConfigSubsection()
-		self.scan_sat.system = ConfigSelection(default=defaultSat["system"], choices=[
-			(eDVBFrontendParametersSatellite.System_DVB_S, "DVB-S"),
-			(eDVBFrontendParametersSatellite.System_DVB_S2, "DVB-S2")])
+		self.scan_sat.system = ConfigSelection(default=defaultSat["system"], choices=list(SATELLITE_SYSTEMS.items()))
 		self.scan_sat.frequency = ConfigFloat(default=[defaultSat["frequency"], defaultSat.get("frequency_khz", 0)], limits=[(1, 99999), (0, 999)])
 		self.scan_sat.inversion = ConfigSelection(default=defaultSat["inversion"], choices=[
 			(eDVBFrontendParametersSatellite.Inversion_Off, _("Off")),
@@ -2293,6 +2310,7 @@ class TunerScreen(ConfigListScreen, Screen):
 			(eDVBFrontendParametersSatellite.FEC_7_8, "7/8"),
 			(eDVBFrontendParametersSatellite.FEC_None, _("None"))])
 		self.scan_sat.fec_s2 = ConfigSelection(default=defaultSat["fec_s2"], choices=[
+			(eDVBFrontendParametersSatellite.FEC_Auto, _("Auto")),
 			(eDVBFrontendParametersSatellite.FEC_1_2, "1/2"),
 			(eDVBFrontendParametersSatellite.FEC_2_3, "2/3"),
 			(eDVBFrontendParametersSatellite.FEC_3_4, "3/4"),
@@ -2301,17 +2319,17 @@ class TunerScreen(ConfigListScreen, Screen):
 			(eDVBFrontendParametersSatellite.FEC_5_6, "5/6"),
 			(eDVBFrontendParametersSatellite.FEC_7_8, "7/8"),
 			(eDVBFrontendParametersSatellite.FEC_8_9, "8/9"),
-			(eDVBFrontendParametersSatellite.FEC_9_10, "9/10")])
+			(eDVBFrontendParametersSatellite.FEC_9_10, "9/10"), *SATELLITE_S2X_FEC.items()])
 		self.scan_sat.modulation = ConfigSelection(default=defaultSat["modulation"], choices=[
 			(eDVBFrontendParametersSatellite.Modulation_QPSK, "QPSK"),
 			(eDVBFrontendParametersSatellite.Modulation_8PSK, "8PSK"),
 			(eDVBFrontendParametersSatellite.Modulation_16APSK, "16APSK"),
-			(eDVBFrontendParametersSatellite.Modulation_32APSK, "32APSK")])
+			(eDVBFrontendParametersSatellite.Modulation_32APSK, "32APSK"), *SATELLITE_S2X_MODULATION.items()])
 		self.scan_sat.rolloff = ConfigSelection(default=defaultSat.get("rolloff", eDVBFrontendParametersSatellite.RollOff_alpha_0_35), choices=[
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_35, "0.35"),
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_25, "0.25"),
 			(eDVBFrontendParametersSatellite.RollOff_alpha_0_20, "0.20"),
-			(eDVBFrontendParametersSatellite.RollOff_auto, _("Auto"))])
+			(eDVBFrontendParametersSatellite.RollOff_auto, _("Auto")), *SATELLITE_S2X_ROLLOFF.items()])
 		self.scan_sat.pilot = ConfigSelection(default=defaultSat.get("pilot", eDVBFrontendParametersSatellite.Pilot_Unknown), choices=[
 			(eDVBFrontendParametersSatellite.Pilot_Off, _("Off")),
 			(eDVBFrontendParametersSatellite.Pilot_On, _("On")),
@@ -2340,6 +2358,7 @@ class TunerScreen(ConfigListScreen, Screen):
 
 		if self.tuning.type.value == "manual_transponder":
 			if nim.isCompatible("DVB-S2"):
+				satelliteScanChoices(self.scan_sat, nim)
 				self.list.append(getConfigListEntry(_('System'), self.scan_sat.system))
 			else:
 				# downgrade to dvb-s, in case a -s2 config was active
@@ -2350,7 +2369,7 @@ class TunerScreen(ConfigListScreen, Screen):
 			if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S:
 				self.list.append(getConfigListEntry(_("FEC"), self.scan_sat.fec))
 				self.list.append(getConfigListEntry(_('Inversion'), self.scan_sat.inversion))
-			elif self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+			else:
 				self.list.append(getConfigListEntry(_("FEC"), self.scan_sat.fec_s2))
 				self.list.append(getConfigListEntry(_('Inversion'), self.scan_sat.inversion))
 				self.modulationEntry = getConfigListEntry(_('Modulation'), self.scan_sat.modulation)
@@ -2412,7 +2431,7 @@ class TunerScreen(ConfigListScreen, Screen):
 	def _buildTransponder(self):
 		satpos = int(self.tuning.sat.value)
 		if self.tuning.type.value == "manual_transponder":
-			if self.scan_sat.system.value == eDVBFrontendParametersSatellite.System_DVB_S2:
+			if self.scan_sat.system.value != eDVBFrontendParametersSatellite.System_DVB_S:
 				fec = self.scan_sat.fec_s2.value
 			else:
 				fec = self.scan_sat.fec.value

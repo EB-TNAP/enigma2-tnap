@@ -27,7 +27,7 @@ from Components.About import about
 from Components.TunerInfo import TunerInfo   # (Extra Import)
 from Components.TuneTest import Tuner    # (Extra Import)
 from Components.Sources.FrontendStatus import FrontendStatus  # (Extra Import)
-from Tools.Transponder import getChannelNumber
+from Tools.Transponder import getChannelNumber, SATELLITE_SYSTEMS, SATELLITE_S2X_FEC, SATELLITE_S2X_MODULATION
 from Tools.Directories import fileExists
 from time import strftime, time, gmtime, localtime
 import os
@@ -953,20 +953,20 @@ class ServiceScan:
 							self.network1 += "_C-band"
 						else:
 							self.network1 += "_Ku-band"
-						tp_text = {tp.System_DVB_S: 'DVB-S', tp.System_DVB_S2: 'DVB-S2'}.get(tp.system, '')
-						if tp_text == 'DVB-S2':
+						tp_text = SATELLITE_SYSTEMS.get(tp.system, '')
+						if tp.system != tp.System_DVB_S:
 							tp_text = '%s %s' % (tp_text,
 							 {tp.Modulation_Auto: 'Auto', tp.Modulation_QPSK: 'QPSK', tp.Modulation_8PSK: '8PSK', 
 								tp.Modulation_QAM16: 'QAM16', tp.Modulation_16APSK: '16APSK', 
-								tp.Modulation_32APSK: '32APSK'}.get(tp.modulation, ''))
+								tp.Modulation_32APSK: '32APSK', **SATELLITE_S2X_MODULATION}.get(tp.modulation, ''))
 						tp_text = '%s %d%c / %d / %s' % (tp_text, tp.frequency / 1000,
 						 {tp.Polarisation_Horizontal: 'H', tp.Polarisation_Vertical: 'V', tp.Polarisation_CircularLeft: 'L', tp.Polarisation_CircularRight: 'R'}.get(tp.polarisation, ' '),
 						 tp.symbol_rate / 1000,
 						 {tp.FEC_Auto: 'AUTO', tp.FEC_1_2: '1/2', tp.FEC_2_3: '2/3', tp.FEC_3_4: '3/4', 
 							tp.FEC_3_5: '3/5', tp.FEC_4_5: '4/5', tp.FEC_5_6: '5/6', 
 							tp.FEC_6_7: '6/7', tp.FEC_7_8: '7/8', tp.FEC_8_9: '8/9', 
-							tp.FEC_9_10: '9/10', tp.FEC_None: 'NONE'}.get(tp.fec, ''))
-						if tp.system == tp.System_DVB_S2:
+							tp.FEC_9_10: '9/10', tp.FEC_None: 'NONE', **SATELLITE_S2X_FEC}.get(tp.fec, ''))
+						if tp.system != tp.System_DVB_S:
 							if tp.is_id > tp.No_Stream_Id_Filter:
 								tp_text = '%s MIS %d' % (tp_text, tp.is_id)
 							if tp.pls_code > 0:

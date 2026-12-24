@@ -379,6 +379,20 @@ int eDVBSatelliteTransponderData::getFecInner() const
 	case FEC_7_8: return eDVBFrontendParametersSatellite::FEC_7_8;
 	case FEC_8_9: return eDVBFrontendParametersSatellite::FEC_8_9;
 	case FEC_9_10: return eDVBFrontendParametersSatellite::FEC_9_10;
+	case 24: return eDVBFrontendParametersSatellite::FEC_13_45; // Linux DVB FEC_13_45
+	case 20: return eDVBFrontendParametersSatellite::FEC_9_20; // Linux DVB FEC_9_20
+	case 17: return eDVBFrontendParametersSatellite::FEC_8_15; // Linux DVB FEC_8_15
+	case 21: return eDVBFrontendParametersSatellite::FEC_11_20; // Linux DVB FEC_11_20
+	case 15: return eDVBFrontendParametersSatellite::FEC_5_9; // Linux DVB FEC_5_9
+	case 25: return eDVBFrontendParametersSatellite::FEC_26_45; // Linux DVB FEC_26_45
+	case 26: return eDVBFrontendParametersSatellite::FEC_28_45; // Linux DVB FEC_28_45
+	case 22: return eDVBFrontendParametersSatellite::FEC_23_36; // Linux DVB FEC_23_36
+	case 23: return eDVBFrontendParametersSatellite::FEC_25_36; // Linux DVB FEC_25_36
+	case 27: return eDVBFrontendParametersSatellite::FEC_32_45; // Linux DVB FEC_32_45
+	case 19: return eDVBFrontendParametersSatellite::FEC_13_18; // Linux DVB FEC_13_18
+	case 18: return eDVBFrontendParametersSatellite::FEC_11_15; // Linux DVB FEC_11_15
+	case 16: return eDVBFrontendParametersSatellite::FEC_7_9; // Linux DVB FEC_7_9
+	case 28: return eDVBFrontendParametersSatellite::FEC_77_90; // Linux DVB FEC_77_90
 	case FEC_NONE: return eDVBFrontendParametersSatellite::FEC_None;
 	default: eDebug("[eDVBSatelliteTransponderData] got unsupported FEC from frontend! report as FEC_AUTO!\n %d", (getProperty(DTV_INNER_FEC)));
 	[[fallthrough]];
@@ -398,6 +412,9 @@ int eDVBSatelliteTransponderData::getModulation() const
 	case PSK_8: return eDVBFrontendParametersSatellite::Modulation_8PSK;
 	case APSK_16: return eDVBFrontendParametersSatellite::Modulation_16APSK;
 	case APSK_32: return eDVBFrontendParametersSatellite::Modulation_32APSK;
+	case 16: return eDVBFrontendParametersSatellite::Modulation_8APSK_L; // Linux DVB APSK_8_L
+	case 17: return eDVBFrontendParametersSatellite::Modulation_16APSK_L;
+	case 18: return eDVBFrontendParametersSatellite::Modulation_32APSK_L;
 	}
 }
 
@@ -415,6 +432,9 @@ int eDVBSatelliteTransponderData::getRolloff() const
 	case ROLLOFF_20: return eDVBFrontendParametersSatellite::RollOff_alpha_0_20;
 	case ROLLOFF_25: return eDVBFrontendParametersSatellite::RollOff_alpha_0_25;
 	case ROLLOFF_35: return eDVBFrontendParametersSatellite::RollOff_alpha_0_35;
+	case 4: return eDVBFrontendParametersSatellite::RollOff_alpha_0_15; // Linux DVB ROLLOFF_15
+	case 5: return eDVBFrontendParametersSatellite::RollOff_alpha_0_10;
+	case 6: return eDVBFrontendParametersSatellite::RollOff_alpha_0_05;
 	default:
 	case ROLLOFF_AUTO: return eDVBFrontendParametersSatellite::RollOff_auto;
 	}
@@ -443,7 +463,13 @@ int eDVBSatelliteTransponderData::getSystem() const
 	[[fallthrough]];
 	case SYS_DVBS: return eDVBFrontendParametersSatellite::System_DVB_S;
 	case SYS_DVBS2:
-	case SYS_DVBS2X_VUPLUS: return eDVBFrontendParametersSatellite::System_DVB_S2;
+	case SYS_DVBS2X_VUPLUS:
+		// Vu+ also uses the vendor system for ordinary DVB-S2 APSK.
+		return getFecInner() >= eDVBFrontendParametersSatellite::FEC_13_45 ||
+			getModulation() >= eDVBFrontendParametersSatellite::Modulation_8APSK_L ||
+			getRolloff() >= eDVBFrontendParametersSatellite::RollOff_alpha_0_15
+			? eDVBFrontendParametersSatellite::System_DVB_S2X
+			: eDVBFrontendParametersSatellite::System_DVB_S2;
 	}
 }
 
@@ -574,7 +600,7 @@ int eDVBSatelliteTransponderData::getRequiredSNR() const
         return DVB_S2_MODCOD::requiredSNR_x10[m_modcod];
     
     // If we don't have a specific MODCOD, we can approximate based on modulation and FEC
-    if (getSystem() == eDVBFrontendParametersSatellite::System_DVB_S2)
+    if (getSystem() != eDVBFrontendParametersSatellite::System_DVB_S)
     {
         int mod = getModulation();
         int fec = getFecInner();

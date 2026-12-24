@@ -3,7 +3,7 @@ from Components.Converter.Converter import Converter
 from enigma import iServiceInformation, iPlayableService, iPlayableServicePtr, eServiceCenter
 from Components.Element import cached
 from ServiceReference import resolveAlternate, ServiceReference
-from Tools.Transponder import ConvertToHumanReadable
+from Tools.Transponder import ConvertToHumanReadable, satelliteFrontendData
 import Screens.InfoBar
 
 
@@ -31,7 +31,7 @@ class TransponderInfo(Converter):
 			transponderraw = info.getInfoObject(ref, iServiceInformation.sTransponderData)
 			ref = ref.toString().replace("%3a", ":")
 		else:
-			transponderraw = info.getInfoObject(iServiceInformation.sTransponderData)
+			transponderraw = satelliteFrontendData(service.frontendInfo()) or info.getInfoObject(iServiceInformation.sTransponderData)
 			ref = info.getInfoString(iServiceInformation.sServiceref)
 		if transponderraw:
 			transponderdata = ConvertToHumanReadable(transponderraw)
@@ -59,7 +59,7 @@ class TransponderInfo(Converter):
 
 	@cached
 	def getBoolean(self):
-		# finds "DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DVB-C", "ATSC", "Stream"  or combinations of these,
+		# finds "DVB-S", "DVB-S2", "DVB-S2X", "DVB-T", "DVB-T2", "DVB-C", "ATSC", "Stream"  or combinations of these,
 		# e.g. <convert type="TransponderInfo">DVB-S;DVB-S2</convert> to return True for either.
 		s = self.getText()
 		# get the first group of characters, and, convert to lower case

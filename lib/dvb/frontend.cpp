@@ -1842,10 +1842,11 @@ void eDVBFrontend::getFrontendStatus(ePtr<iDVBFrontendStatus> &dest)
 }
 
 /*
- * Si2166D behind hi-dvb.ko: the driver reports the requested modulation, FEC and
- * roll-off, not what was locked. Put the values of the chip in their place.
+ * Si2166D behind hi-dvb.ko and AVL6261 on Edision receivers: the driver reports the
+ * requested modulation, FEC and roll-off, not what was locked. Put the values of
+ * the chip in their place (si2166readback.h, avl62x1readback.h).
  */
-void eDVBFrontend::applySi2166Readback(struct dtv_property *props, unsigned int count)
+void eDVBFrontend::applyChipReadback(struct dtv_property *props, unsigned int count)
 {
 	static std::string boxtype;
 	static bool boxtypeRead = false;
@@ -1856,33 +1857,34 @@ void eDVBFrontend::applySi2166Readback(struct dtv_property *props, unsigned int 
 		boxtype.erase(boxtype.find_last_not_of(" \t\r\n") + 1);
 	}
 	int bus = 0, address = 0;
-	if (!si2166readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address))
+	const bool si2166 = si2166readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address);
+	if (!si2166 && !avl62x1readback::wiring(boxtype.c_str(), m_description, m_dvbid, bus, address))
 		return;
 	for (unsigned int i = 0; i < count; ++i)
 		if (props[i].cmd == DTV_DELIVERY_SYSTEM && props[i].u.data != SYS_DVBS2)
 			return;
-	if (!m_si2166Reading.valid)
+	if (!m_chipReading.valid)
 	{
-		if (m_si2166Tries >= 3)
+		if (m_chipReadTries >= 3)
 			return;
-		++m_si2166Tries;
-		if (!si2166readback::read(bus, address, m_si2166Reading))
+		++m_chipReadTries;
+		if (!(si2166 ? si2166readback::read(bus, address, m_chipReading) : avl62x1readback::read(bus, address, m_chipReading)))
 		{
-			eDebug("[eDVBFrontend%d] Si2166D readback: no agreeing answer (try %d)", m_dvbid, m_si2166Tries);
+			eDebug("[eDVBFrontend%d] chip readback: no agreeing answer (try %d)", m_dvbid, m_chipReadTries);
 			return;
 		}
-		eDebug("[eDVBFrontend%d] Si2166D readback: modulation %u, FEC %u%s, roll-off %u%s, pilot %u", m_dvbid,
-			m_si2166Reading.modulation, m_si2166Reading.fec, m_si2166Reading.haveFec ? "" : " (not used)",
-			m_si2166Reading.rolloff, m_si2166Reading.haveRolloff ? "" : " (not used)", m_si2166Reading.pilot);
+		eDebug("[eDVBFrontend%d] chip readback: modulation %u, FEC %u%s, roll-off %u%s, pilot %u", m_dvbid,
+			m_chipReading.modulation, m_chipReading.fec, m_chipReading.haveFec ? "" : " (not used)",
+			m_chipReading.rolloff, m_chipReading.haveRolloff ? "" : " (not used)", m_chipReading.pilot);
 	}
 	for (unsigned int i = 0; i < count; ++i)
 	{
 		switch (props[i].cmd)
 		{
-		case DTV_MODULATION: props[i].u.data = m_si2166Reading.modulation; break;
-		case DTV_INNER_FEC: if (m_si2166Reading.haveFec) props[i].u.data = m_si2166Reading.fec; break;
-		case DTV_ROLLOFF: if (m_si2166Reading.haveRolloff) props[i].u.data = m_si2166Reading.rolloff; break;
-		case DTV_PILOT: props[i].u.data = m_si2166Reading.pilot; break;
+		case DTV_MODULATION: props[i].u.data = m_chipReading.modulation; break;
+		case DTV_INNER_FEC: if (m_chipReading.haveFec) props[i].u.data = m_chipReading.fec; break;
+		case DTV_ROLLOFF: if (m_chipReading.haveRolloff) props[i].u.data = m_chipReading.rolloff; break;
+		case DTV_PILOT: props[i].u.data = m_chipReading.pilot; break;
 		}
 	}
 }
@@ -1947,11 +1949,11 @@ void eDVBFrontend::getTransponderData(ePtr<iDVBTransponderData> &dest, bool orig
 		else if (type == feSatellite)
 		{
 			if (m_state == stateLock)
-				applySi2166Readback(p, cmdseq.num);
+				applyChipReadback(p, cmdseq.num);
 			else
 			{
-				m_si2166Reading = si2166readback::Reading(); // read again at the next lock
-				m_si2166Tries = 0;
+				m_chipReading = si2166readback::Reading(); // read again at the next lock
+				m_chipReadTries = 0;
 			}
 		}
 	}
@@ -2989,8 +2991,8 @@ RESULT eDVBFrontend::prepare_atsc(const eDVBFrontendParametersATSC &feparm)
 
 RESULT eDVBFrontend::tune(const iDVBFrontendParameters &where, bool blindscan)
 {
-	m_si2166Reading = si2166readback::Reading();
-	m_si2166Tries = 0;
+	m_chipReading = si2166readback::Reading();
+	m_chipReadTries = 0;
 	unsigned int timeout = 5000;
 	int type;
 	eDebugNoSimulate("[eDVBFrontend%d] tune", m_dvbid);

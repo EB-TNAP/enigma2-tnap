@@ -9,6 +9,7 @@
 #include <lib/dvb/idvb.h>
 #include <lib/dvb/frontendparms.h>
 #include <lib/dvb/si2166readback.h>
+#include <lib/dvb/avl62x1readback.h>
 
 class eDVBFrontendParameters: public iDVBFrontendParameters
 {
@@ -119,9 +120,9 @@ private:
 	ePtr<eSocketNotifier> m_sn;
 	int m_tuning;
 	bool m_tune_rejected = false; // driver refused the last FE_SET_PROPERTY: demod is still on the previous transponder
-	si2166readback::Reading m_si2166Reading; // what the Si2166D locked, read from the chip once per lock
-	int m_si2166Tries = 0;
-	void applySi2166Readback(struct dtv_property *props, unsigned int count);
+	si2166readback::Reading m_chipReading; // what the demodulator locked, read from the chip once per lock
+	int m_chipReadTries = 0;
+	void applyChipReadback(struct dtv_property *props, unsigned int count);
 	ePtr<eTimer> m_timeout, m_tuneTimer;
 
 	eSecCommandList m_sec_sequence;

@@ -46,6 +46,7 @@ dvb_libenigma_dvb_a_SOURCES = \
 dvbincludedir = $(pkgincludedir)/lib/dvb
 dvbinclude_HEADERS = \
 	dvb/absdiff.h \
+	dvb/avl62x1readback.h \
 	dvb/cablescan.h \
 	dvb/cahandler.h \
 	dvb/crc32.h \
@@ -81,6 +82,7 @@ dvbinclude_HEADERS = \
 	dvb/rotor_calc.h \
 	dvb/scan.h \
 	dvb/sec.h \
+	dvb/si2166readback.h \
 	dvb/specs.h \
 	dvb/subtitle.h \
 	dvb/teletext.h \

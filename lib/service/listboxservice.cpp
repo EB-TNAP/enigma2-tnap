@@ -10,8 +10,61 @@
 #include <lib/python/connections.h>
 #include <lib/python/python.h>
 #include <ctype.h>
+#include <set>
+#include <string>
+#include <fstream>
+#include <ctime>
+#include <sys/stat.h>
 
 ePyObject eListboxServiceContent::m_GetPiconNameFunc;
+
+/*
+ * Services that the software 4:2:2 decoder has played (SF8008, Ustym4kPro). The plugin keeps their
+ * references, one per line, in this file, and empties it while the decoder is switched off. Nothing writes
+ * it on a receiver without the plugin, so nothing is marked there.
+ */
+#define SOFTWARE_422_LABELS "/etc/enigma2/software422.labels"
+
+static std::string software422Key(const eServiceReference &ref)
+{
+	/* the name of a bouquet entry is not part of the identity of the service */
+	eServiceReference plain(ref);
+	plain.name.clear();
+	return plain.toString();
+}
+
+static bool isSoftware422Service(const eServiceReference &ref)
+{
+	static std::set<std::string> labels;
+	static time_t file_mtime = 0, last_check = 0;
+	time_t now = time(NULL);
+
+	if (now != last_check)
+	{
+		struct stat st;
+
+		last_check = now;
+		if (stat(SOFTWARE_422_LABELS, &st) || !st.st_size)
+		{
+			labels.clear();
+			file_mtime = 0;
+		}
+		else if (st.st_mtime != file_mtime || labels.empty())
+		{
+			std::ifstream file(SOFTWARE_422_LABELS);
+			std::string line;
+
+			file_mtime = st.st_mtime;
+			labels.clear();
+			while (std::getline(file, line))
+			{
+				if (!line.empty() && line[0] != '#')
+					labels.insert(software422Key(eServiceReference(line)));
+			}
+		}
+	}
+	return !labels.empty() && labels.count(software422Key(ref)) != 0;
+}
 
 void eListboxServiceContent::addService(const eServiceReference &service, bool beforeCurrent)
 {
@@ -852,6 +905,9 @@ void eListboxServiceContent::paint(gPainter &painter, eWindowStyle &style, const
 				{
 					if (service_info)
 						service_info->getName(*m_cursor, text);
+					/* the colour belongs to the row, not to the name: \C restores the colour of the row */
+					if (isPlayable && isSoftware422Service(*m_cursor))
+						text = "\\c00ffd43b[4:2:2]\\C " + text;
 					if (!isPlayable)
 					{
 						area.setWidth(area.width() + m_element_position[celServiceEventProgressbar].width() +  m_nonplayable_margins);

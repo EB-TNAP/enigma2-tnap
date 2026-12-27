@@ -19,12 +19,15 @@
 struct service
 {
 	service(unsigned short pmtPid)
-		:pmtPid(pmtPid), serviceType(0xFF), scrambled(false)
+		:pmtPid(pmtPid), serviceType(0xFF), scrambled(false), videoType(-1), audioStreams(0)
 	{
 	}
 	unsigned short pmtPid;
 	unsigned char serviceType;
 	bool scrambled;
+	int videoType; /* stream type of the first video stream, -1 without video */
+	int audioStreams;
+	std::string audioLanguages; /* each language once, separated by commas */
 };
 
 class eDVBScan: public sigc::trackable, public iObject
@@ -145,6 +148,10 @@ public:
 	void getStats(int &transponders_done, int &transponders_total, int &services);
 	void getLastServiceName(std::string &name);
 	void getLastServiceRef(std::string &name);
+		/* Provider, video format, number of audio streams, audio languages and "CA" when the PMT
+		 * signals encryption, separated by tabs. All but the provider are empty when no PMT was
+		 * read. Only valid while evtNewService is handled. */
+	void getLastServiceDetails(std::string &details);
 		/* Hands the note over once. It outlives nextChannel(), because the report asks for it
 		 * when it learns that the scan has moved on to the next transponder. */
 	void takeIgnoredTable(std::string &table);

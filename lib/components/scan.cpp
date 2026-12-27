@@ -200,6 +200,13 @@ void eComponentScan::getLastServiceName(std::string &string)
 	m_scan->getLastServiceName(string);
 }
 
+void eComponentScan::getLastServiceDetails(std::string &string)
+{
+	if (!m_scan)
+		return;
+	m_scan->getLastServiceDetails(string);
+}
+
 void eComponentScan::getLastServiceRef(std::string &string)
 {
 	if (!m_scan)

@@ -28,7 +28,9 @@ from Components.TunerInfo import TunerInfo   # (Extra Import)
 from Components.TuneTest import Tuner    # (Extra Import)
 from Components.Sources.FrontendStatus import FrontendStatus  # (Extra Import)
 from Tools.Transponder import getChannelNumber, SATELLITE_SYSTEMS, SATELLITE_S2X_FEC, SATELLITE_S2X_MODULATION
-from Tools.Directories import fileExists
+from Components.SystemInfo import BoxInfo
+from Tools.Directories import fileExists, resolveFilename, SCOPE_CONFIG
+from Tools.ScanReport import ScanReport
 from time import strftime, time, gmtime, localtime
 import os
 import pwd
@@ -648,225 +650,6 @@ class NitScanCapture:
 		self.tp_freq = None
 
 
-class ScanReport:
-	"""Formatter and writer for the scan report.
-
-	One stream of events, two outputs:
-	 - a column-aligned plain-text report, appended incrementally exactly
-	   like the old pseudo-XML one, so whatever was scanned is on disk
-	   even if the box dies mid-scan, and
-	 - a self-contained HTML rendering written once at completion from the
-	   accumulated model -- the shareable artifact (opens styled in any
-	   browser, attaches cleanly to a forum post).
-	Report I/O is a nice-to-have running from C++ signal callbacks, so
-	every method is guarded and may never take the scan down."""
-
-	WIDTH = 100
-	NAME_COL = 42
-
-	def __init__(self):
-		self.path = None
-		self.title = ""
-		self.fields = []
-		self.tps = []
-		self.summary = []
-
-	@staticmethod
-	def _label(label, col):
-		return "  " + (str(label) + " ").ljust(col, ".") + " "
-
-	def _append(self, text):
-		if not self.path:
-			return
-		try:
-			with open(self.path, "a") as f:
-				f.write(text)
-		except:
-			print("[ServiceScan][ScanReport] could not append to %s" % self.path)
-
-	def begin(self, path, title, fields):
-		try:
-			self.path = path
-			self.title = str(title)
-			self.fields = [(l, v) for (l, v) in fields if v not in ("", None)]
-			self.tps = []
-			self.summary = []
-			bar = "=" * self.WIDTH
-			lines = [bar, self.title.center(self.WIDTH).rstrip(), bar]
-			for label, value in self.fields:
-				lines.append(self._label(label, 24) + str(value))
-			lines.append(bar)
-			with open(self.path, "w") as f:
-				f.write("\n".join(lines) + "\n")
-		except:
-			print("[ServiceScan][ScanReport] could not create %s" % path)
-			self.path = None
-
-	def tpStart(self, number, text):
-		try:
-			self.tps.append({"num": number, "text": text, "services": [],
-				"nit": None, "note": None, "signal": None})
-			bar = "-" * self.WIDTH
-			self._append("\n\n%s\n  Tp# %-4s %s\n%s\n" % (bar, number, text, bar))
-		except:
-			pass
-
-	def service(self, index, name, ref, snr_text):
-		try:
-			if self.tps:
-				self.tps[-1]["services"].append((index, name, ref, snr_text))
-			snr = ("SNR %s" % snr_text) if snr_text != "" else ""
-			self._append("  [%3s]  %-*s %-11s %s\n"
-				% (index, self.NAME_COL, name, snr, ref))
-		except:
-			pass
-
-	def nit(self, name, pos_text, sat_name, verified):
-		try:
-			if self.tps:
-				self.tps[-1]["nit"] = (name, pos_text, sat_name, verified)
-			mark = "" if verified else "  ?"
-			if name:
-				self._append(self._label("NIT network", 15)
-					+ "'%s'%s\n" % (name, "" if pos_text else mark))
-			if pos_text:
-				pos = pos_text + ((" (%s)" % sat_name) if sat_name else "")
-				self._append(self._label("NIT position", 15) + pos + mark + "\n")
-		except:
-			pass
-
-	def note(self, text):
-		try:
-			if self.tps:
-				self.tps[-1]["note"] = text
-			self._append(self._label("Note", 15) + text + "\n")
-		except:
-			pass
-
-	def tpSignal(self, snr_text, raw, lockstate, strength, timestamp):
-		try:
-			if self.tps:
-				self.tps[-1]["signal"] = (snr_text, raw, lockstate, strength, timestamp)
-			self._append(self._label("Signal", 15)
-				+ "SNR %s (raw %s)   Strength %s%%   %s\n"
-				% (snr_text, raw, strength, lockstate))
-			self._append(self._label("Finished", 15) + str(timestamp) + "\n")
-		except:
-			pass
-
-	def finish(self, channels, tv, radio, scanned, total, time_label, time_text):
-		try:
-			self.summary = [
-				("Channels found", "%s  (TV %s / Radio %s)" % (channels, tv, radio)),
-				("Transponders scanned", "%s of %s" % (scanned, total)),
-				(time_label, time_text),
-			]
-			bar = "=" * self.WIDTH
-			lines = ["", "", bar, "  SUMMARY", "-" * self.WIDTH]
-			for label, value in self.summary:
-				lines.append(self._label(label, 24) + str(value))
-			lines.append(bar)
-			self._append("\n".join(lines) + "\n")
-		except:
-			pass
-
-	# --- HTML rendering ----------------------------------------------------
-
-	@staticmethod
-	def _esc(value):
-		return (str(value).replace("&", "&amp;").replace("<", "&lt;")
-			.replace(">", "&gt;").replace('"', "&quot;"))
-
-	_HTML_CSS = (
-		"body{background:#101418;color:#d8dde2;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
-		"margin:0;padding:24px}.wrap{max-width:1100px;margin:0 auto}"
-		"h1{color:#ffc000;font-size:22px;letter-spacing:2px;border-bottom:2px solid #2a323a;padding-bottom:10px;margin:0 0 8px}"
-		"table.meta{border-collapse:collapse;margin:12px 0 24px}"
-		"table.meta td{padding:3px 16px 3px 0;font-size:14px}table.meta td.k{color:#8f9aa5;white-space:nowrap}"
-		".tp{background:#171d23;border:1px solid #232b33;border-radius:8px;margin:14px 0;overflow:hidden}"
-		".tp h2{margin:0;padding:9px 14px;font-size:15px;background:#1d242b;color:#ffc000;font-weight:600}"
-		".tp h2 span.n{color:#8f9aa5;font-weight:400;margin-right:12px}"
-		".tags{padding:8px 14px 0}"
-		".tag{display:inline-block;font-size:12px;border-radius:4px;padding:2px 9px;margin:0 6px 6px 0;"
-		"background:#232b33;color:#c6ced6;border:1px solid #39434d}"
-		".tag.ok{color:#56c856;border-color:#2c4c2c}.tag.warn{color:#e0b040;border-color:#55492a}"
-		"table.svc{border-collapse:collapse;width:100%;font-size:13px;margin-top:4px}"
-		"table.svc th{color:#8f9aa5;text-align:left;font-weight:600;padding:5px 14px;border-bottom:1px solid #232b33}"
-		"table.svc td{padding:3px 14px;border-bottom:1px solid #1c232a}"
-		"table.svc td.i{color:#7f8b96;width:1%;white-space:nowrap}"
-		"table.svc td.r{color:#7f8b96;font-family:Consolas,'DejaVu Sans Mono',monospace;font-size:12px}"
-		"table.svc td.s{white-space:nowrap}"
-		"table.svc tr:last-child td{border-bottom:none}"
-		".sig{padding:9px 14px 11px;font-size:13px;color:#aab4bd}.sig b{color:#d8dde2}"
-		".lock{color:#56c856}.nolock{color:#e05050}"
-		".sum{background:#171d23;border:1px solid #232b33;border-radius:8px;margin-top:24px;padding:2px 14px 12px}"
-		".sum h2{color:#ffc000;font-size:16px}"
-		"footer{color:#5c6873;font-size:12px;margin-top:18px;text-align:center}"
-	)
-
-	def writeHtml(self, path):
-		try:
-			esc = self._esc
-			out = ["<!DOCTYPE html>", "<html><head><meta charset=\"utf-8\">",
-				"<title>%s</title>" % esc(self.title),
-				"<style>%s</style></head><body><div class=\"wrap\">" % self._HTML_CSS,
-				"<h1>%s</h1>" % esc(self.title), "<table class=\"meta\">"]
-			for label, value in self.fields:
-				out.append("<tr><td class=\"k\">%s</td><td>%s</td></tr>"
-					% (esc(label), esc(value)))
-			out.append("</table>")
-			for tp in self.tps:
-				out.append("<div class=\"tp\"><h2><span class=\"n\">Tp# %s</span>%s</h2>"
-					% (esc(tp["num"]), esc(tp["text"])))
-				nit = tp["nit"]
-				if nit:
-					name, pos_text, sat_name, verified = nit
-					tags = ["<div class=\"tags\">"]
-					if name:
-						tags.append("<span class=\"tag\">NIT network: %s</span>" % esc(name))
-					if pos_text:
-						pos = pos_text + ((" (%s)" % sat_name) if sat_name else "")
-						tags.append("<span class=\"tag %s\">NIT position: %s%s</span>"
-							% ("ok" if verified else "warn", esc(pos),
-							"" if verified else " ?"))
-					elif not verified:
-						tags.append("<span class=\"tag warn\">unverified</span>")
-					tags.append("</div>")
-					out.append("".join(tags))
-				if tp["note"]:
-					out.append("<div class=\"tags\"><span class=\"tag warn\">Note: %s</span></div>" % esc(tp["note"]))
-				if tp["services"]:
-					out.append("<table class=\"svc\"><tr><th>#</th><th>Service</th>"
-						"<th>SNR</th><th>Service reference</th></tr>")
-					for index, name, ref, snr_text in tp["services"]:
-						out.append("<tr><td class=\"i\">%s</td><td>%s</td>"
-							"<td class=\"s\">%s</td><td class=\"r\">%s</td></tr>"
-							% (esc(index), esc(name), esc(snr_text), esc(ref)))
-					out.append("</table>")
-				sig = tp["signal"]
-				if sig:
-					snr_text, raw, lockstate, strength, timestamp = sig
-					lock_cls = "lock" if str(lockstate) == "Locked" else "nolock"
-					out.append("<div class=\"sig\">SNR <b>%s</b> (raw %s) &nbsp; "
-						"Strength <b>%s%%</b> &nbsp; <span class=\"%s\">%s</span>"
-						" &nbsp; <span style=\"color:#5c6873\">%s</span></div>"
-						% (esc(snr_text), esc(raw), esc(strength), lock_cls,
-						esc(lockstate), esc(timestamp)))
-				out.append("</div>")
-			if self.summary:
-				out.append("<div class=\"sum\"><h2>Summary</h2><table class=\"meta\">")
-				for label, value in self.summary:
-					out.append("<tr><td class=\"k\">%s</td><td>%s</td></tr>"
-						% (esc(label), esc(value)))
-				out.append("</table></div>")
-			out.append("<footer>Generated by TNAP ServiceScan</footer>")
-			out.append("</div></body></html>")
-			with open(path, "w") as f:
-				f.write("\n".join(out))
-		except:
-			print("[ServiceScan][ScanReport] could not write HTML report %s" % path)
-
-
 class ServiceScan:
 	Idle = 1
 	Running = 2
@@ -911,8 +694,7 @@ class ServiceScan:
 					self._writeNitReportLine()
 					self._writeIgnoredTableLine()
 					tpstatus = self._takeTpSignal()
-					self.report.tpSignal(self.signaltp, self.signaltp3, tpstatus,
-						self.signaltp2, strftime("%a, %d %b %Y %H:%M:%S", localtime()))
+					self.report.tpSignal(self.signaltp, self.signaltp2, tpstatus == "Locked", strftime("%H:%M:%S", localtime()))
 				self.t = self.t+1
 				self.text.setText(message)
 				transponder = self.scan.getCurrentTransponder()
@@ -925,6 +707,7 @@ class ServiceScan:
 						network = _('Satellite')
 						tp = transponder.getDVBS()
 						orb_pos = tp.orbital_position
+						self.report.position = orb_pos
 						try:
 							sat_name = str(nimmgr.getSatDescription(orb_pos))
 						except:
@@ -934,6 +717,7 @@ class ServiceScan:
 							# callback, so anything other than a KeyError escaping this
 							# lookup would take all of enigma2 down mid-scan.
 							sat_name = ''
+						self.report.satellite = sat_name
 						if orb_pos > 1800:
 							orb_pos = 3600 - orb_pos
 							h = 'W'
@@ -970,7 +754,7 @@ class ServiceScan:
 							 {tp.Modulation_Auto: 'Auto', tp.Modulation_QPSK: 'QPSK', tp.Modulation_8PSK: '8PSK', 
 								tp.Modulation_QAM16: 'QAM16', tp.Modulation_16APSK: '16APSK', 
 								tp.Modulation_32APSK: '32APSK', **SATELLITE_S2X_MODULATION}.get(tp.modulation, ''))
-						tp_text = '%s %d%c / %d / %s' % (tp_text, tp.frequency / 1000,
+						tp_text = '%s %.3f%c / %d / %s' % (tp_text, tp.frequency / 1000,
 						 {tp.Polarisation_Horizontal: 'H', tp.Polarisation_Vertical: 'V', tp.Polarisation_CircularLeft: 'L', tp.Polarisation_CircularRight: 'R'}.get(tp.polarisation, ' '),
 						 tp.symbol_rate / 1000,
 						 {tp.FEC_Auto: 'AUTO', tp.FEC_1_2: '1/2', tp.FEC_2_3: '2/3', tp.FEC_3_4: '3/4', 
@@ -1075,26 +859,27 @@ class ServiceScan:
 					# propagate an error into the scan itself.
 					try:
 						fields = [
-							("Created", strftime("%A, %B %d, %Y at %H:%M:%S")),
-							("Satellite", network),
-							("Receiver", ("%s %s" % (BOX_MODEL, BOX_NAME)).strip()),
+							("Satellite", (self.report.satellite or network) if tp_type == iDVBFrontend.feSatellite else network),
+							("Date", strftime("%A, %B %d, %Y, %H:%M")),
+							("Receiver", "%s %s" % (BoxInfo.getItem("displaybrand"), BoxInfo.getItem("displaymodel"))),
 						]
 						try:
-							fields.append(("Enigma2 image", about.getImageTypeString()))
-						except:
-							fields.append(("Enigma2 image", "unknown"))
-						try:
-							fields.append(("Kernel version", about.getKernelVersionString()))
-							fields.append(("DVB driver date", about.getDriverInstalledDate()))
+							fields.append(("Tuner", self.tuner or nimmgr.getNim(self.feid).friendly_full_description))
 						except:
 							pass
+						for label, query in (("Image", lambda: "%s, enigma2 %s" % (about.getImageTypeString(), about.getEnigmaVersionString())),
+								("Kernel", about.getKernelVersionString), ("DVB driver", about.getDriverInstalledDate)):
+							try:
+								fields.append((label, query()))
+							except:
+								pass
 						if self.freq1 != "":
-							fields.append(("Blindscan frequencies", "%s to %s MHz" % (self.freq1, self.freq2)))
-							fields.append(("Blindscan symbol rates", "%s to %s Msps" % (self.symbol1, self.symbol2)))
-							fields.append(("Free services only", self.free))
-						if self.tuner != "":
-							fields.append(("Tuner", self.tuner))
-						self.report.begin(self.location, "TNAP  SCAN  REPORT", fields)
+							fields.append(("Blindscan range", "%s to %s MHz, %s to %s MS/s" % (self.freq1, self.freq2, self.symbol1, self.symbol2)))
+						if self.flags & eComponentScan.scanOnlyFree:
+							fields.append(("Limited to", "free services"))
+						else:
+							self.report.loadKnown(resolveFilename(SCOPE_CONFIG, "lamedb"))
+						self.report.begin(self.location, "TNAP Scan Report", fields)
 					except:
 						print("[ServiceScan] could not create scan report %s" % self.location)
 
@@ -1117,8 +902,7 @@ class ServiceScan:
 			self._writeIgnoredTableLine()
 			try:
 				tpstatus = self._takeTpSignal()
-				self.report.tpSignal(self.signaltp, self.signaltp3, tpstatus,
-					self.signaltp2, strftime("%a, %d %b %Y %H:%M:%S", localtime()))
+				self.report.tpSignal(self.signaltp, self.signaltp2, tpstatus == "Locked", strftime("%H:%M:%S", localtime()))
 				time_text = "%d Min. %02d Sec." % (runtime / 60, (runtime % 60))
 				# start_time1 > 10 means a blindscan handed over its own start
 				# timestamp; anything else is a plain service scan. (The old
@@ -1245,15 +1029,7 @@ class ServiceScan:
 			if not result:
 				return
 			name, pos_text, pos_value, verified = result
-			sat_name = ''
-			if pos_text:
-				try:
-					# Same satellites.xml lookup (and the same defensive
-					# wrapping) as the orb_pos handling in scanStatusChanged.
-					sat_name = str(nimmgr.getSatDescription(pos_value)) or ''
-				except:
-					sat_name = ''
-			self.report.nit(name, pos_text, sat_name, verified)
+			self.report.nit(name, pos_text, verified)
 		except:
 			print('[ServiceScan] could not append NIT info to scan report')
 
@@ -1561,22 +1337,12 @@ class ServiceScan:
 		# of enigma2 down (green screen). Keep the GUI update unconditional and
 		# make sure the report bookkeeping can never raise.
 		NoName = "NoName"
-		self.signal =""
-		signal_bound = 0
-		# prefer the background sampler's capture for the tp being scanned;
-		# instantaneous reads can hit the estimator before it has converged
-		if self.tp_locked_db is not None:
-			self.signal = self.tp_locked_db
-			signal_bound = self.tp_locked_bound
-		else:
-			signal_data = get_signal_data(self.feid)
-			self.signal = signal_data['snr']
-			signal_bound = signal_data.get('snr_bound', 0)
 		newServiceName = self.scan.getLastServiceName()
 		newServiceName = newServiceName.rstrip('\x00')
 		newServiceRef = self.scan.getLastServiceRef()
 		if newServiceName =="":
 			newServiceName = newServiceName + NoName
+		reportName = newServiceName
 		# eDVBScan::getLastServiceRef() returns "" when it has no last service,
 		# so never index the ref without checking its length first.
 		if len(newServiceRef) > 5:
@@ -1589,16 +1355,7 @@ class ServiceScan:
 				self.r = self.r + 1
 				newServiceName += ("   (Radio #%d)" % self.r)
 		try:
-			try:
-				if BOX_MODEL == "edision":
-					snr_text = '%.2f' % self.signal
-				elif BOX_MODEL == "gigablue":
-					snr_text = _fmtDb(self.signal, signal_bound)
-				else:
-					snr_text = '%s' % self.signal
-			except:
-				snr_text = ''
-			self.report.service(self.y, newServiceName, newServiceRef, snr_text)
+			self.report.service(self.y, reportName, newServiceRef, self.scan.getLastServiceDetails())
 		except:
 			print("[ServiceScan] could not append service to scan report")
 		self.y = self.y + 1

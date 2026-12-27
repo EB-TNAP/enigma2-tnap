@@ -36,6 +36,8 @@ public:
 		/* get last added service */
 	void getLastServiceName(std::string &SWIG_OUTPUT);
 	void getLastServiceRef(std::string &SWIG_OUTPUT);
+		/* provider, video, audio streams, audio languages, "CA"; separated by tabs */
+	void getLastServiceDetails(std::string &SWIG_OUTPUT);
 
 		/* the table of another transponder that was ignored on the one just finished, or empty */
 	void takeIgnoredTable(std::string &SWIG_OUTPUT);

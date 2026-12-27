@@ -13,6 +13,7 @@
 #include <dvbsi++/registration_descriptor.h>
 #include <dvbsi++/extension_descriptor.h>
 #include <dvbsi++/frequency_list_descriptor.h>
+#include <dvbsi++/iso639_language_descriptor.h>
 #include <lib/base/nconfig.h> // access to python config
 #include <lib/dvb/specs.h>
 #include <lib/dvb/esection.h>
@@ -27,6 +28,7 @@
 #include <lib/dvb/db.h>
 #include <lib/python/python.h>
 #include <errno.h>
+#include <algorithm>
 #include "absdiff.h"
 
 #define SCAN_eDebug(x...) do { if (m_scan_debug) eDebug(x); } while(0)
@@ -755,6 +757,8 @@ void eDVBScan::PMTready(int err)
 		bool scrambled = false;
 		bool have_audio = false;
 		bool have_video = false;
+		int video_type = -1, audio_streams = 0;
+		std::string audio_languages;
 		unsigned short pcrpid = 0xFFFF;
 		std::vector<ProgramMapSection*>::const_iterator i;
 
@@ -842,6 +846,25 @@ void eDVBScan::PMTready(int err)
 				default:
 					break;
 				}
+				const int stream_type = (*es)->getType();
+				if (isvideo && video_type < 0)
+					video_type = stream_type;
+				else if (!isvideo && (isaudio || stream_type == 0x81)) // 0x81 is AC-3 in ATSC streams
+				{
+					++audio_streams;
+					for (DescriptorConstIterator desc = (*es)->getDescriptors()->begin(); desc != (*es)->getDescriptors()->end(); ++desc)
+					{
+						if ((*desc)->getTag() != ISO_639_LANGUAGE_DESCRIPTOR)
+							continue;
+						const Iso639LanguageList *languages = ((Iso639LanguageDescriptor*)*desc)->getIso639Languages();
+						for (Iso639LanguageConstIterator i(languages->begin()); i != languages->end(); ++i)
+						{
+							const std::string language = (*i)->getIso639LanguageCode();
+							if (audio_languages.find(language) == std::string::npos)
+								audio_languages += (audio_languages.empty() ? "" : ",") + language;
+						}
+					}
+				}
 				if (isvideo)
 					have_video = true;
 				else if (isaudio)
@@ -859,6 +882,9 @@ void eDVBScan::PMTready(int err)
 			}
 		}
 		m_pmt_in_progress->second.scrambled = scrambled;
+		m_pmt_in_progress->second.videoType = video_type;
+		m_pmt_in_progress->second.audioStreams = audio_streams;
+		m_pmt_in_progress->second.audioLanguages = audio_languages;
 		if ( have_video )
 			m_pmt_in_progress->second.serviceType = 1;
 		else if ( have_audio )
@@ -2443,6 +2469,39 @@ void eDVBScan::getLastServiceName(std::string &last_service_name)
 		last_service_name = "";
 	else
 		last_service_name = m_last_service->second->m_service_name;
+}
+
+void eDVBScan::getLastServiceDetails(std::string &details)
+{
+	details.clear();
+	if (m_last_service == m_new_services.end())
+		return;
+
+	details = m_last_service->second->m_provider_name;
+	std::replace(details.begin(), details.end(), '\t', ' ');
+
+	std::string video, audio, languages, ca;
+	std::map<unsigned short, service>::const_iterator it = m_pmts_to_read.find(m_last_service->first.getServiceID().get());
+	if (it != m_pmts_to_read.end() && it->second.serviceType != 0xFF) // 0xFF: PMT not read
+	{
+		switch (it->second.videoType)
+		{
+		case -1: break;
+		case 0x01:
+		case 0x02: video = "MPEG-2"; break;
+		case 0x10: video = "MPEG-4"; break;
+		case 0x1b: video = "H.264"; break;
+		case 0x24: video = "HEVC"; break;
+		case 0xEA: video = "VC-1"; break;
+		default: video = "other"; break;
+		}
+		audio = std::to_string(it->second.audioStreams);
+		languages = it->second.audioLanguages;
+		std::replace(languages.begin(), languages.end(), '\t', ' ');
+		if (it->second.scrambled)
+			ca = "CA";
+	}
+	details += "\t" + video + "\t" + audio + "\t" + languages + "\t" + ca;
 }
 
 void eDVBScan::getLastServiceRef(std::string &last_service_ref)

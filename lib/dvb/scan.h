@@ -2,6 +2,7 @@
 #define __lib_dvb_scan_h
 
 #include <stdint.h>
+#include <string>
 #include <vector>
 
 #include <dvbsi++/service_description_section.h>
@@ -84,6 +85,7 @@ class eDVBScan: public sigc::trackable, public iObject
 		 * out a section left over from an earlier transponder, see vctFromOtherTransponder(). */
 	std::vector<std::pair<std::vector<uint32_t>, ePtr<iDVBFrontendParameters> > > m_vct_accepted;
 	int m_vct_leftovers; /* leftover VCTs refused on the current transponder */
+	std::string m_ignored_table; /* what was refused and where it came from, for the scan report */
 
 	std::list<ePtr<iDVBFrontendParameters> > m_ch_toScan, m_ch_scanned, m_ch_unavailable, m_ch_blindscan;
 	ePtr<iDVBFrontendParameters> m_ch_current, m_ch_blindscan_result;
@@ -104,7 +106,8 @@ class eDVBScan: public sigc::trackable, public iObject
 	void PMTready(int err);
 	void VCTready(int err);
 	std::vector<uint32_t> vctCrcs() const;
-	bool vctFromOtherTransponder() const;
+	ePtr<iDVBFrontendParameters> vctFromOtherTransponder() const;
+	void noteIgnoredTable(iDVBFrontendParameters *source);
 	void vctGraceTimeout();
 
 	void addKnownGoodChannel(const eDVBChannelID &chid, iDVBFrontendParameters *feparm);
@@ -142,6 +145,9 @@ public:
 	void getStats(int &transponders_done, int &transponders_total, int &services);
 	void getLastServiceName(std::string &name);
 	void getLastServiceRef(std::string &name);
+		/* Hands the note over once. It outlives nextChannel(), because the report asks for it
+		 * when it learns that the scan has moved on to the next transponder. */
+	void takeIgnoredTable(std::string &table);
 	RESULT getFrontend(ePtr<iDVBFrontend> &);
 	RESULT getCurrentTransponder(ePtr<iDVBFrontendParameters> &);
 	eDVBChannelID getCurrentChannelID() { return m_chid_current; }

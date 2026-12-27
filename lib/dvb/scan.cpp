@@ -633,18 +633,51 @@ std::vector<uint32_t> eDVBScan::vctCrcs() const
 	return crcs;
 }
 
-bool eDVBScan::vctFromOtherTransponder() const
+ePtr<iDVBFrontendParameters> eDVBScan::vctFromOtherTransponder() const
 {
 	/* A VCT names its own transport stream and channels, so the very same table
 	 * on a different satellite transponder is not that transponder's own. */
 	int system;
 	if (!m_ch_current || m_ch_current->getSystem(system) || system != iDVBFrontend::feSatellite)
-		return false;
+		return 0;
 	const std::vector<uint32_t> crcs = vctCrcs();
 	for (auto it = m_vct_accepted.begin(); it != m_vct_accepted.end(); ++it)
 		if (it->first == crcs && !sameChannel(it->second, m_ch_current))
-			return true;
-	return false;
+			return it->second;
+	return 0;
+}
+
+void eDVBScan::noteIgnoredTable(iDVBFrontendParameters *source)
+{
+	eDVBFrontendParametersSatellite sat;
+	if (source->getDVBS(sat))
+		return;
+	const int pol = sat.polarisation;
+	m_ignored_table = std::to_string(sat.frequency / 1000) + (pol >= 0 && pol <= 3 ? "HVLR"[pol] : ' ');
+
+	/* name the first channel, so the note can be recognised */
+	size_t channels = 0;
+	std::string first;
+	const std::vector<VirtualChannelTableSection*> &sections = m_VCT->getSections();
+	for (auto it = sections.begin(); it != sections.end(); ++it)
+	{
+		const VirtualChannelList &list = *(*it)->getChannels();
+		if (!channels && !list.empty())
+		{
+			const VirtualChannel &channel = *list.front();
+			first = std::to_string(channel.getMajorChannelNumber()) + "-" + std::to_string(channel.getMinorChannelNumber()) + " " + channel.getName();
+			first.erase(first.find_last_not_of(std::string(" \0", 2)) + 1);
+		}
+		channels += list.size();
+	}
+	if (channels)
+		m_ignored_table += " (" + first + (channels > 1 ? " and " + std::to_string(channels - 1) + " more" : "") + ")";
+}
+
+void eDVBScan::takeIgnoredTable(std::string &table)
+{
+	table.swap(m_ignored_table);
+	m_ignored_table.clear();
 }
 
 void eDVBScan::VCTready(int err)
@@ -652,8 +685,12 @@ void eDVBScan::VCTready(int err)
 	SCAN_eDebug("[scan.cpp-#424] got vct %d", err);
 	/* Accepting a leftover VCT would add the other transponder's channels here
 	 * and discard this transponder's own SDT. Read again, then do without. */
-	if (!err && m_VCT && vctFromOtherTransponder())
+	ePtr<iDVBFrontendParameters> source;
+	if (!err && m_VCT)
+		source = vctFromOtherTransponder();
+	if (source)
 	{
+		noteIgnoredTable(source);
 		SCAN_eDebug("[eDVBScan] VCT belongs to a transponder scanned earlier; ignoring it");
 		if (++m_vct_leftovers <= 3)
 		{
@@ -1681,6 +1718,7 @@ void eDVBScan::start(const eSmartPtrList<iDVBFrontendParameters> &known_transpon
 	m_last_service = m_new_services.end();
 	m_pat_programs.clear();
 	m_vct_accepted.clear();
+	m_ignored_table.clear();
 
 	if (m_flags & scanBlindSearch)
 	{

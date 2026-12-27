@@ -37,6 +37,9 @@ public:
 	void getLastServiceName(std::string &SWIG_OUTPUT);
 	void getLastServiceRef(std::string &SWIG_OUTPUT);
 
+		/* the table of another transponder that was ignored on the one just finished, or empty */
+	void takeIgnoredTable(std::string &SWIG_OUTPUT);
+
 	int getError();
 
 	void clear();

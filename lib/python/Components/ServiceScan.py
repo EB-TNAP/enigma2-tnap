@@ -705,7 +705,7 @@ class ScanReport:
 	def tpStart(self, number, text):
 		try:
 			self.tps.append({"num": number, "text": text, "services": [],
-				"nit": None, "signal": None})
+				"nit": None, "note": None, "signal": None})
 			bar = "-" * self.WIDTH
 			self._append("\n\n%s\n  Tp# %-4s %s\n%s\n" % (bar, number, text, bar))
 		except:
@@ -732,6 +732,14 @@ class ScanReport:
 			if pos_text:
 				pos = pos_text + ((" (%s)" % sat_name) if sat_name else "")
 				self._append(self._label("NIT position", 15) + pos + mark + "\n")
+		except:
+			pass
+
+	def note(self, text):
+		try:
+			if self.tps:
+				self.tps[-1]["note"] = text
+			self._append(self._label("Note", 15) + text + "\n")
 		except:
 			pass
 
@@ -825,6 +833,8 @@ class ScanReport:
 						tags.append("<span class=\"tag warn\">unverified</span>")
 					tags.append("</div>")
 					out.append("".join(tags))
+				if tp["note"]:
+					out.append("<div class=\"tags\"><span class=\"tag warn\">Note: %s</span></div>" % esc(tp["note"]))
 				if tp["services"]:
 					out.append("<table class=\"svc\"><tr><th>#</th><th>Service</th>"
 						"<th>SNR</th><th>Service reference</th></tr>")
@@ -899,6 +909,7 @@ class ServiceScan:
 					# transponder just finished, harvested at the moment the
 					# scanner reports the next one.
 					self._writeNitReportLine()
+					self._writeIgnoredTableLine()
 					tpstatus = self._takeTpSignal()
 					self.report.tpSignal(self.signaltp, self.signaltp3, tpstatus,
 						self.signaltp2, strftime("%a, %d %b %Y %H:%M:%S", localtime()))
@@ -1103,6 +1114,7 @@ class ServiceScan:
 			T = self.foundServices - self.r
 
 			self._writeNitReportLine()
+			self._writeIgnoredTableLine()
 			try:
 				tpstatus = self._takeTpSignal()
 				self.report.tpSignal(self.signaltp, self.signaltp3, tpstatus,
@@ -1208,6 +1220,17 @@ class ServiceScan:
 		self.tp_locked_bound = 0
 		self.tp_locked_strength = None
 		return "Locked" if (isinstance(self.signaltp1, int) and self.signaltp1 & FE_HAS_LOCK) else "UnLocked"
+
+	def _writeIgnoredTableLine(self):
+		# The demux can deliver a table of a transponder scanned earlier. The
+		# scanner ignores it (eDVBScan::VCTready), so without this line nobody
+		# would learn that it happened.
+		try:
+			table = self.scan.takeIgnoredTable()
+			if table:
+				self.report.note("Ignored an old table from %s" % table)
+		except:
+			print('[ServiceScan] could not append the ignored table to scan report')
 
 	def _writeNitReportLine(self):
 		# Harvest the NIT capture for the transponder just finished and

@@ -207,6 +207,13 @@ void eComponentScan::getLastServiceRef(std::string &string)
 	m_scan->getLastServiceRef(string);
 }
 
+void eComponentScan::takeIgnoredTable(std::string &string)
+{
+	if (!m_scan)
+		return;
+	m_scan->takeIgnoredTable(string);
+}
+
 RESULT eComponentScan::getFrontend(ePtr<iDVBFrontend> &fe)
 {
 	if (m_scan)

@@ -1,6 +1,9 @@
 #ifndef __lib_dvb_scan_h
 #define __lib_dvb_scan_h
 
+#include <stdint.h>
+#include <vector>
+
 #include <dvbsi++/service_description_section.h>
 #include <dvbsi++/network_information_section.h>
 #include <dvbsi++/bouquet_association_section.h>
@@ -77,6 +80,11 @@ class eDVBScan: public sigc::trackable, public iObject
 		 * just a short grace period. Persists for the life of the process, not just one scan. */
 	static std::set<int> m_vct_known_positions;
 
+		/* section CRCs of the VCTs accepted during this scan with the transponder each came from. A demux can hand
+		 * out a section left over from an earlier transponder, see vctFromOtherTransponder(). */
+	std::vector<std::pair<std::vector<uint32_t>, ePtr<iDVBFrontendParameters> > > m_vct_accepted;
+	int m_vct_leftovers; /* leftover VCTs refused on the current transponder */
+
 	std::list<ePtr<iDVBFrontendParameters> > m_ch_toScan, m_ch_scanned, m_ch_unavailable, m_ch_blindscan;
 	ePtr<iDVBFrontendParameters> m_ch_current, m_ch_blindscan_result;
 	eDVBChannelID m_chid_current;
@@ -95,6 +103,8 @@ class eDVBScan: public sigc::trackable, public iObject
 	void PATready(int err);
 	void PMTready(int err);
 	void VCTready(int err);
+	std::vector<uint32_t> vctCrcs() const;
+	bool vctFromOtherTransponder() const;
 	void vctGraceTimeout();
 
 	void addKnownGoodChannel(const eDVBChannelID &chid, iDVBFrontendParameters *feparm);

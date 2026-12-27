@@ -118,6 +118,7 @@ eDVBScan::eDVBScan(iDVBChannel *channel, bool usePAT, bool debug)
 	,m_vct_succeeded(false)
 	,m_vct_resolved(false)
 	,m_vct_grace_pending(false)
+	,m_vct_leftovers(0)
 	,m_flags(0)
 	,m_usePAT(usePAT)
 	,m_scan_debug(debug)
@@ -343,6 +344,7 @@ RESULT eDVBScan::nextChannel()
 	m_vct_succeeded = false;
 	m_vct_resolved = false;
 	m_vct_grace_pending = false;
+	m_vct_leftovers = 0;
 	if (m_vct_grace_timer)
 		m_vct_grace_timer->stop();
 
@@ -622,9 +624,48 @@ void eDVBScan::PATready(int err)
 	startFilter(); // for starting the SDT filter
 }
 
+std::vector<uint32_t> eDVBScan::vctCrcs() const
+{
+	std::vector<uint32_t> crcs;
+	const std::vector<VirtualChannelTableSection*> &sections = m_VCT->getSections();
+	for (auto it = sections.begin(); it != sections.end(); ++it)
+		crcs.push_back((*it)->getCrc32());
+	return crcs;
+}
+
+bool eDVBScan::vctFromOtherTransponder() const
+{
+	/* A VCT names its own transport stream and channels, so the very same table
+	 * on a different satellite transponder is not that transponder's own. */
+	int system;
+	if (!m_ch_current || m_ch_current->getSystem(system) || system != iDVBFrontend::feSatellite)
+		return false;
+	const std::vector<uint32_t> crcs = vctCrcs();
+	for (auto it = m_vct_accepted.begin(); it != m_vct_accepted.end(); ++it)
+		if (it->first == crcs && !sameChannel(it->second, m_ch_current))
+			return true;
+	return false;
+}
+
 void eDVBScan::VCTready(int err)
 {
 	SCAN_eDebug("[scan.cpp-#424] got vct %d", err);
+	/* Accepting a leftover VCT would add the other transponder's channels here
+	 * and discard this transponder's own SDT. Read again, then do without. */
+	if (!err && m_VCT && vctFromOtherTransponder())
+	{
+		SCAN_eDebug("[eDVBScan] VCT belongs to a transponder scanned earlier; ignoring it");
+		if (++m_vct_leftovers <= 3)
+		{
+			m_VCT = new eTable<VirtualChannelTableSection>;
+			if (!m_VCT->start(m_demux, eDVBVCTSpec()))
+			{
+				CONNECT(m_VCT->tableReady, eDVBScan::VCTready);
+				return;
+			}
+		}
+		err = -1;
+	}
 	m_vct_resolved = true;
 	if (m_vct_grace_pending)
 	{
@@ -632,11 +673,14 @@ void eDVBScan::VCTready(int err)
 		if (m_vct_grace_timer)
 			m_vct_grace_timer->stop();
 	}
-	/* In feATSC mode m_SDT is null, so VCT always satisfies readySDT.
+	/* In feATSC mode there is no SDT, so VCT always satisfies readySDT.
 	 * When running alongside SDT (DVB-S/C), only set readySDT on success
 	 * so a successful VCT short-circuits the SDT timeout without blocking
-	 * normal DVB scans on VCT timeout. */
-	if (!m_SDT || !err)
+	 * normal DVB scans on VCT timeout. There m_SDT is still null until the
+	 * PAT arrives, so it does not tell the two apart. */
+	int vct_system = -1;
+	m_ch_current->getSystem(vct_system);
+	if (vct_system == iDVBFrontend::feATSC || !err)
 		m_ready |= readySDT;
 	if (!err)
 	{
@@ -652,6 +696,7 @@ void eDVBScan::VCTready(int err)
 			eDVBFrontendParametersSatellite sat;
 			if (!m_ch_current->getDVBS(sat))
 				m_vct_known_positions.insert(sat.orbital_position);
+			m_vct_accepted.push_back(std::make_pair(vctCrcs(), m_ch_current));
 		}
 	}
 	channelDone();
@@ -1635,6 +1680,7 @@ void eDVBScan::start(const eSmartPtrList<iDVBFrontendParameters> &known_transpon
 	m_new_servicerefs.clear();
 	m_last_service = m_new_services.end();
 	m_pat_programs.clear();
+	m_vct_accepted.clear();
 
 	if (m_flags & scanBlindSearch)
 	{

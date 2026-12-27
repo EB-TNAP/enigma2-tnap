@@ -73,9 +73,14 @@ class ScanReport:
 		return tp["text"]
 
 	@staticmethod
+	def _systemText(tp):
+		return " ".join(x for x in (tp["system"], tp["stream"]) if x)
+
+	@staticmethod
 	def _networkText(tp):
 		name, position, verified = tp["network"]
-		return ", ".join(x for x in (name, position) if x) + ("" if verified else "  (unconfirmed)")
+		# Feeds often carry a made-up position, so only a confirmed one is shown.
+		return ", ".join(x for x in (name, position) if x) if verified else "%s  (unconfirmed)" % name
 
 	@guarded
 	def loadKnown(self, path):
@@ -123,14 +128,16 @@ class ScanReport:
 		for known in before:
 			services.update(known["services"])
 		tp["isNew"] = not services
-		found = set()
+		# A channel that got another ID on the same transponder is neither new nor missing.
+		names = set(name for name, kind in services.values() if name)
+		found, foundNames = set(), set(service["name"] for service in tp["services"])
 		for service in tp["services"]:
 			ref = service["ref"].split(":")
 			key = (int(ref[3], 16), int(ref[4], 16))
 			found.add(key)
-			service["new"] = key not in services
+			service["new"] = key not in services and service["name"] not in names
 		# Data services are left out, nobody misses them.
-		tp["missing"] = [name or "SID %d" % key[0] for key, (name, kind) in sorted(services.items()) if key not in found and kind not in (12, 100)]
+		tp["missing"] = [name or "SID %d" % key[0] for key, (name, kind) in sorted(services.items()) if key not in found and name not in foundNames and kind not in (12, 100)]
 
 	@guarded
 	def begin(self, path, title, fields):
@@ -171,7 +178,7 @@ class ScanReport:
 
 	@guarded
 	def nit(self, name, position, verified):
-		if not self.tps or not (name or position):
+		if not self.tps or not (name or position and verified):
 			return
 		network = (self._clean(name or ""), position or "", verified)
 		# The filter is set while the tuner still leaves the previous transponder,
@@ -191,7 +198,10 @@ class ScanReport:
 		if not self.tps:
 			return
 		tp = self.tps[-1]
-		tp.update(snr=re.sub(r"\s*db$", " dB", str(snr), flags=re.I), strength="%s %%" % strength, locked=locked, time=time)
+		snr = re.sub(r"\s*db$", " dB", str(snr), flags=re.I)
+		if locked and re.fullmatch(r"0(\.0*)? dB", snr):
+			snr = "not measured"  # done before the tuner had a value
+		tp.update(snr=snr, strength="%s %%" % strength, locked=locked, time=time)
 		self._compare(tp)
 		lines = []
 		if tp["services"]:
@@ -200,7 +210,7 @@ class ScanReport:
 			lines.append(self.COLUMNS % (service["index"], "new" if service["new"] else "", service["type"], service["name"],
 				service["provider"][:16], service["video"], self._audioText(service).replace(", ", ",")[:16], "yes" if service["encrypted"] else "", service["ref"]))
 		if not tp["services"]:
-			lines.append("  No channels found" if locked else "  No channels found: the tuner did not lock")
+			lines.append("  No channels found, it may carry data only" if locked else "  No channels found: the tuner did not lock")
 		lines.append(self._label("Signal", 12) + "SNR %s   Strength %s   %s   %s" % (tp["snr"], tp["strength"], "Locked" if locked else "Not locked", time))
 		if tp["network"]:
 			lines.append(self._label("Network", 12) + self._networkText(tp))
@@ -218,12 +228,12 @@ class ScanReport:
 	def _attention(self):
 		found = []
 		for tp in self.tps:
-			where = "Tp# %s, %s" % (tp["num"], tp["frequency"] or tp["text"])
+			where = "Tp# %s, %s" % (tp["num"], " ".join(x for x in (tp["frequency"], tp["stream"]) if x) or tp["text"])
 			found += [(tp["num"], "%s: %s" % (where, note)) for note in tp["notes"]]
 			if tp["missing"]:
 				found.append((tp["num"], "%s: %s" % (where, self._missingText(tp))))
 			if not tp["services"]:
-				found.append((tp["num"], "%s: %s" % (where, "locked, but no channels found" if tp["locked"] else "no lock")))
+				found.append((tp["num"], "%s: %s" % (where, "no channels, may carry data only" if tp["locked"] else "no lock")))
 		return found
 
 	@guarded
@@ -240,12 +250,12 @@ class ScanReport:
 		bar, line = "=" * self.WIDTH, "-" * self.WIDTH
 		lines = ["", "", bar, "  OVERVIEW", bar]
 		if any(tp["frequency"] for tp in self.tps):
-			lines += ["  Tp#   Frequency      kS/s   System            FEC     SNR        Channels", line]
+			lines += ["  Tp#   Frequency      kS/s   System                    FEC     SNR            Channels", line]
 		for tp in self.tps:
 			if tp["frequency"]:
-				lines.append("  %-5s %-12s %6s   %-16s  %-6s  %-10s %8d" % (tp["num"], tp["frequency"], tp["rate"], tp["system"], tp["fec"], tp["snr"] if tp["locked"] else "no lock", len(tp["services"])))
+				lines.append("  %-5s %-12s %6s   %-24s  %-6s  %-12s %10d" % (tp["num"], tp["frequency"], tp["rate"], self._systemText(tp), tp["fec"], tp["snr"] if tp["locked"] else "no lock", len(tp["services"])))
 			else:
-				lines.append("  %-5s %-50s  %-10s %8d" % (tp["num"], tp["text"], tp["snr"] if tp["locked"] else "no lock", len(tp["services"])))
+				lines.append("  %-5s %-57s  %-12s %10d" % (tp["num"], tp["text"], tp["snr"] if tp["locked"] else "no lock", len(tp["services"])))
 		attention = self._attention()
 		if attention:
 			lines += ["", "  WORTH CHECKING", line] + ["  " + text for number, text in attention]
@@ -288,7 +298,7 @@ class ScanReport:
 		for tp in self.tps:
 			signal = esc(tp["snr"]) if tp["locked"] else "<span class=\"bad\">no lock</span>"
 			if tp["frequency"]:
-				cells = "<td><a href=\"#tp%s\">%s</a></td><td class=\"n\">%s</td><td>%s</td><td>%s</td>" % tuple(esc(x) for x in (tp["num"], tp["frequency"], tp["rate"], " ".join(x for x in (tp["system"], tp["stream"]) if x), tp["fec"]))
+				cells = "<td><a href=\"#tp%s\">%s</a></td><td class=\"n\">%s</td><td>%s</td><td>%s</td>" % tuple(esc(x) for x in (tp["num"], tp["frequency"], tp["rate"], self._systemText(tp), tp["fec"]))
 			else:
 				cells = "<td colspan=\"4\"><a href=\"#tp%s\">%s</a></td>" % (esc(tp["num"]), esc(tp["text"]))
 			out.append("<tr><td>%s</td>%s<td class=\"n\">%s</td><td class=\"n\">%d</td></tr>" % (esc(tp["num"]), cells, signal, len(tp["services"])))
@@ -304,7 +314,7 @@ class ScanReport:
 						esc(service["index"]), esc(service["type"]), esc(service["name"]), tags, esc(service["provider"]), esc(service["video"]), esc(self._audioText(service)), esc(service["ref"])))
 				out.append("</table>")
 			else:
-				out.append("<div class=\"foot\">No channels found</div>")
+				out.append("<div class=\"foot\">%s</div>" % ("No channels found, it may carry data only" if tp["locked"] else "No channels found: the tuner did not lock"))
 			network = " &nbsp; Network <b>%s</b>" % esc(self._networkText(tp)) if tp["network"] else ""
 			out.append("<div class=\"foot\">SNR <b>%s</b> &nbsp; Strength <b>%s</b> &nbsp; <span class=\"%s\">%s</span> &nbsp; %s%s</div></section>" % (
 				esc(tp["snr"]), esc(tp["strength"]), "good" if tp["locked"] else "bad", "Locked" if tp["locked"] else "Not locked", esc(tp["time"]), network))

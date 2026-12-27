@@ -18,6 +18,11 @@ class NTPSyncPoller:
 		self.previousTime = time()
 
 	def startTimer(self):
+		if config.misc.SyncTimeUsing.value == "1":
+			# From the start, not after the first synchronization: a transponder
+			# with a wrong clock would set the time while the network comes up.
+			# Refused while the system time is not valid yet.
+			eDVBLocalTimeHandler.getInstance().setUseDVBTime(False)
 		if self.timeCheck not in self.timer.callback:
 			self.timer.callback.append(self.timeCheck)
 		self.timer.startLongTimer(0)

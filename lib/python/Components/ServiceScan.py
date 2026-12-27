@@ -31,7 +31,7 @@ from Tools.Transponder import getChannelNumber, SATELLITE_SYSTEMS, SATELLITE_S2X
 from Components.SystemInfo import BoxInfo
 from Tools.Directories import fileExists, resolveFilename, SCOPE_CONFIG
 from Tools.ScanReport import ScanReport
-from time import strftime, time, gmtime, localtime
+from time import strftime, time, gmtime, localtime, monotonic
 import os
 import pwd
 import grp
@@ -893,8 +893,7 @@ class ServiceScan:
 		# re-trying the report rename (which then flashes "Scan Error!!").
 		if self.state == self.DonePartially and not self._runDoneProcessed:
 			self._runDoneProcessed = True
-			runtime = int(time()) - int(self.start_time)
-			runtime = runtime + self.start_time1
+			self.stopScanClock()
 			self.foundServices += self.scan.getNumServices()
 			T = self.foundServices - self.r
 
@@ -903,19 +902,25 @@ class ServiceScan:
 			try:
 				tpstatus = self._takeTpSignal()
 				self.report.tpSignal(self.signaltp, self.signaltp2, tpstatus == "Locked", strftime("%H:%M:%S", localtime()))
-				time_text = "%d Min. %02d Sec." % (runtime / 60, (runtime % 60))
-				# start_time1 > 10 means a blindscan handed over its own start
-				# timestamp; anything else is a plain service scan. (The old
-				# code tested > 10 and < 10 separately, leaving == 10 writing
-				# nothing and flashing "Scan Error!!" -- folded into one test.)
-				if self.start_time1 > 10:
-					time_label = "Blind scan time"
-					self.transponder.setText(_("Blind Scan Time = %d Min.  %02d Sec.")  %( runtime / 60, (runtime % 60)))
-				else:
+				# A blindscan hands over how long it searched and when it was done. The time
+				# until the service scan started is idle time and not part of the total.
+				phases = []
+				if self.blindscan_seconds is None:
+					runtime = self.service_seconds
 					time_label = "Service scan time"
-					self.transponder.setText(_("Service Scan Time = %d Min.  %02d Sec.")  %( runtime / 60, (runtime % 60)))
+					display = _("Service Scan Time = %d Min.  %02d Sec.")
+				else:
+					runtime = self.blindscan_seconds + self.service_seconds
+					time_label = "Total scan time"
+					phases.append(("Blindscan time", self.formatDuration(self.blindscan_seconds)))
+					if self.idle_seconds is not None:
+						phases.append(("Idle time", self.formatDuration(self.idle_seconds)))
+					phases.append(("Service scan time", self.formatDuration(self.service_seconds)))
+					display = _("Total Scan Time = %d Min.  %02d Sec.")
+				self.transponder.setText(display % divmod(int(runtime), 60))
+				time_text = self.formatDuration(runtime) + ("  (without idle time)" if self.idle_seconds else "")
 				self.text.setText(_("%d Channels ( TV = %d  Radio = %d)  %d of %d Transponders Scanned.")  %( self.foundServices, T, self.r, (self.t-1), self.tt)) 
-				self.report.finish(self.foundServices, T, self.r, (self.t-1), self.tt, time_label, time_text)
+				self.report.finish(self.foundServices, T, self.r, (self.t-1), self.tt, time_label, time_text, phases)
 				self.rename = '%s/%s_%sch_%stp_%s.txt' %(self.xml_dir, self.network1, self.foundServices, self.tt, strftime("%m-%d-%Y_%H-%M-%S"))
 				os.rename(self.location,self.rename)  # ServiceScan_
 				# The HTML twin shares the final basename; written last so it
@@ -1152,9 +1157,13 @@ class ServiceScan:
 		self.delaytimer.callback.append(self.execEnd)
 		self.t = 0
 		self.tt = 0
-		self.start_time1 = 0
 		self.start_time2 = 0
-		self.start_time = time()
+		scan = scanList[0] if scanList else {}
+		self.blindscan_seconds = scan.get("blindscan_seconds")
+		self.blindscan_finished = scan.get("blindscan_finished")  # monotonic()
+		self.idle_seconds = None
+		self.service_seconds = 0.0
+		self.service_started = None
 		self.name ="" #Name of box or box type
 		self.y = 1 #For Channel Numbers
 		self.l = 0 #Stops Duplicate Files
@@ -1192,10 +1201,6 @@ class ServiceScan:
 		self.frontendInfo.frontend_source = lambda : self.scan.getFrontend()
 		self.feid = self.scanList[self.run]["feid"]
 		self.flags = self.scanList[self.run]["flags"]
-		try:
-			self.start_time1 = self.scanList[self.run]["start"]
-		except:
-			pass
 		try:
 			self.start_time2 = self.scanList[self.run]["start1"]
 		except:
@@ -1268,6 +1273,9 @@ class ServiceScan:
 			self.agcText.setText("AGC ---")
 		if self.lockText is not None:
 			self.lockText.setText(_("Searching..."))
+		self.service_started = monotonic()
+		if self.blindscan_finished is not None and self.idle_seconds is None:
+			self.idle_seconds = int(max(0, self.service_started - self.blindscan_finished))
 		err = self.scan.start(self.feid, self.flags, self.networkid)
 		self.frontendInfo.updateFrontendData()
 		if err:
@@ -1275,7 +1283,19 @@ class ServiceScan:
 			self.errorcode = 0
 		self.scanStatusChanged()
 
+	@staticmethod
+	def formatDuration(seconds):
+		minutes, seconds = divmod(int(seconds), 60)
+		hours, minutes = divmod(minutes, 60)
+		return ("%d Hr. " % hours if hours else "") + "%d Min. %02d Sec." % (minutes, seconds)
+
+	def stopScanClock(self):
+		if self.service_started is not None:
+			self.service_seconds += monotonic() - self.service_started
+			self.service_started = None
+
 	def execEnd(self):
+		self.stopScanClock()
 		self.signalpolltimer.stop()
 		try:
 			self.nitcapture.close()
@@ -1323,7 +1343,7 @@ class ServiceScan:
 					pass
 		if self.name != "":
 			self.network.setText(_("%s.  (%s)") % (self.network1, self.name) )
-		if self.start_time2 > 0:                                                                           
+		if self.start_time2 > 0 and self.blindscan_seconds is None:
 			runtime = int(time()) - int(self.start_time2)
 			self.transponder.setText(_("Scan Completed in %d Minutes  %02d Seconds.")  %( runtime / 60, (runtime % 60)))
 

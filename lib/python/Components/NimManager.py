@@ -453,7 +453,7 @@ class SecConfigure:
 					sec.setLNBLOFH(20357000)
 					sec.setLNBThreshold(20357000)
 
-				if currLnb.increased_voltage.value:
+				if currLnb.increased_voltage.value and BoxInfo.getItem("IncreasedLnbVoltage"):
 					sec.setLNBIncreasedVoltage(True)
 				else:
 					sec.setLNBIncreasedVoltage(False)

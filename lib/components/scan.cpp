@@ -221,6 +221,16 @@ void eComponentScan::takeIgnoredTable(std::string &string)
 	m_scan->takeIgnoredTable(string);
 }
 
+bool eComponentScan::isTransponderLocked()
+{
+	return m_scan && m_scan->isTransponderLocked();
+}
+
+bool eComponentScan::takeTransponderLocked()
+{
+	return m_scan && m_scan->takeTransponderLocked();
+}
+
 RESULT eComponentScan::getFrontend(ePtr<iDVBFrontend> &fe)
 {
 	if (m_scan)

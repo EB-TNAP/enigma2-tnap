@@ -88,6 +88,7 @@ class eDVBScan: public sigc::trackable, public iObject
 		 * out a section left over from an earlier transponder, see vctFromOtherTransponder(). */
 	std::vector<std::pair<std::vector<uint32_t>, ePtr<iDVBFrontendParameters> > > m_vct_accepted;
 	int m_vct_leftovers; /* leftover VCTs refused on the current transponder */
+	bool m_transponder_locked = false; /* the transponder just finished had locked, for the scan report */
 	std::string m_ignored_table; /* what was refused and where it came from, for the scan report */
 
 	std::list<ePtr<iDVBFrontendParameters> > m_ch_toScan, m_ch_scanned, m_ch_unavailable, m_ch_blindscan;
@@ -155,6 +156,8 @@ public:
 		/* Hands the note over once. It outlives nextChannel(), because the report asks for it
 		 * when it learns that the scan has moved on to the next transponder. */
 	void takeIgnoredTable(std::string &table);
+	bool isTransponderLocked() const { return m_channel_state == iDVBChannel::state_ok; }
+	bool takeTransponderLocked();
 	RESULT getFrontend(ePtr<iDVBFrontend> &);
 	RESULT getCurrentTransponder(ePtr<iDVBFrontendParameters> &);
 	eDVBChannelID getCurrentChannelID() { return m_chid_current; }

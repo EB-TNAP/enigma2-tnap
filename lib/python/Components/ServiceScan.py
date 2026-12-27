@@ -950,6 +950,11 @@ class ServiceScan:
 		status, snr, strength, cnr_db = self.fereader.read()
 		if cnr_db is not None:
 			self.fereader.api5_seen = True
+		# The chip stays locked on the last channel while a tune waits, and for
+		# good when the tune is refused (no positioner). That reading does not
+		# belong to this transponder.
+		if status is not None and not self.scan.isTransponderLocked():
+			status &= ~FE_HAS_LOCK
 		# Drive the on-screen live meter on every poll, locked or not, so the
 		# bars track acquisition. This must run BEFORE the capture lock-gate
 		# below (which returns early when unlocked).
@@ -991,19 +996,19 @@ class ServiceScan:
 
 	def _takeTpSignal(self):
 		# Consume the sampled reading for the transponder just finished and
-		# reset the capture for the next one. Falls back to an instantaneous
-		# read if the sampler never saw a lock on this transponder.
+		# reset the capture for the next one. The tuner has already moved on, so
+		# without a reading there is none to report.
+		locked = self.scan.takeTransponderLocked()
 		if self.tp_locked_raw is not None:
 			self.signaltp = (_fmtDb(self.tp_locked_db, self.tp_locked_bound) + "db") if self.tp_locked_db is not None else "no estimate"
 			self.signaltp3 = self.tp_locked_raw
 			self.signaltp1 = FE_HAS_LOCK
 			self.signaltp2 = round((self.tp_locked_strength or 0) * 100.0 / 65535.0, 1)
 		else:
-			signal_data = get_signal_data(self.feid)
-			self.signaltp = _fmtDb(signal_data['snr'], signal_data.get('snr_bound', 0)) + "db"
-			self.signaltp3 = signal_data['snr_raw']
-			self.signaltp1 = signal_data['status']
-			self.signaltp2 = signal_data['strength']
+			self.signaltp = "0.00db"
+			self.signaltp3 = 0
+			self.signaltp1 = FE_HAS_LOCK if locked else 0
+			self.signaltp2 = None
 		self.tp_locked_raw = None
 		self.tp_locked_db = None
 		self.tp_locked_bound = 0

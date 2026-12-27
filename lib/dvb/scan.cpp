@@ -327,9 +327,19 @@ void eDVBScan::stateChange(iDVBChannel *ch)
 			/* unavailable will timeout, anyway. */
 }
 
+bool eDVBScan::takeTransponderLocked()
+{
+	bool locked = m_transponder_locked;
+	m_transponder_locked = false;
+	return locked;
+}
+
 RESULT eDVBScan::nextChannel()
 {
 	ePtr<iDVBFrontend> fe;
+
+	if (isTransponderLocked())
+		m_transponder_locked = true;
 
 	m_SDT = 0; m_PAT = 0; m_BAT = 0; m_NIT = 0; m_PMT = 0; m_VCT = 0;
 
@@ -1744,6 +1754,7 @@ void eDVBScan::start(const eSmartPtrList<iDVBFrontendParameters> &known_transpon
 	m_last_service = m_new_services.end();
 	m_pat_programs.clear();
 	m_vct_accepted.clear();
+	m_transponder_locked = false;
 	m_ignored_table.clear();
 
 	if (m_flags & scanBlindSearch)

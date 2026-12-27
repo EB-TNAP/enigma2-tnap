@@ -201,7 +201,7 @@ class ScanReport:
 		snr = re.sub(r"\s*db$", " dB", str(snr), flags=re.I)
 		if locked and re.fullmatch(r"0(\.0*)? dB", snr):
 			snr = "not measured"  # done before the tuner had a value
-		tp.update(snr=snr, strength="%s %%" % strength, locked=locked, time=time)
+		tp.update(snr=snr, strength="not measured" if strength is None else "%s %%" % strength, locked=locked, time=time)
 		self._compare(tp)
 		lines = []
 		if tp["services"]:
@@ -211,7 +211,7 @@ class ScanReport:
 				service["provider"][:16], service["video"], self._audioText(service).replace(", ", ",")[:16], "yes" if service["encrypted"] else "", service["ref"]))
 		if not tp["services"]:
 			lines.append("  No channels found, it may carry data only" if locked else "  No channels found: the tuner did not lock")
-		lines.append(self._label("Signal", 12) + "SNR %s   Strength %s   %s   %s" % (tp["snr"], tp["strength"], "Locked" if locked else "Not locked", time))
+		lines.append(self._label("Signal", 12) + ("SNR %s   Strength %s   Locked   %s" % (tp["snr"], tp["strength"], time) if locked else "Not locked   %s" % time))
 		if tp["network"]:
 			lines.append(self._label("Network", 12) + self._networkText(tp))
 		if tp["isNew"] and tp["services"]:
@@ -316,8 +316,8 @@ class ScanReport:
 			else:
 				out.append("<div class=\"foot\">%s</div>" % ("No channels found, it may carry data only" if tp["locked"] else "No channels found: the tuner did not lock"))
 			network = " &nbsp; Network <b>%s</b>" % esc(self._networkText(tp)) if tp["network"] else ""
-			out.append("<div class=\"foot\">SNR <b>%s</b> &nbsp; Strength <b>%s</b> &nbsp; <span class=\"%s\">%s</span> &nbsp; %s%s</div></section>" % (
-				esc(tp["snr"]), esc(tp["strength"]), "good" if tp["locked"] else "bad", "Locked" if tp["locked"] else "Not locked", esc(tp["time"]), network))
+			signal = "SNR <b>%s</b> &nbsp; Strength <b>%s</b> &nbsp; <span class=\"good\">Locked</span>" % (esc(tp["snr"]), esc(tp["strength"])) if tp["locked"] else "<span class=\"bad\">Not locked</span>"
+			out.append("<div class=\"foot\">%s &nbsp; %s%s</div></section>" % (signal, esc(tp["time"]), network))
 		out.append("<h2>Receiver</h2>" + self._pairs([field for field in self.fields if field[0] not in ("Satellite", "Date")]))
 		out.append("</main></body></html>")
 		with open(path, "w", encoding="utf-8", errors="replace") as f:

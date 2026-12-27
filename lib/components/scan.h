@@ -41,6 +41,8 @@ public:
 
 		/* the table of another transponder that was ignored on the one just finished, or empty */
 	void takeIgnoredTable(std::string &SWIG_OUTPUT);
+	bool isTransponderLocked();
+	bool takeTransponderLocked();
 
 	int getError();
 

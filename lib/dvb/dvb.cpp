@@ -495,6 +495,13 @@ eDVBUsbAdapter::eDVBUsbAdapter(int nr)
 #endif
 #define VTUNER_SET_DELSYS      32
 #define VTUNER_SET_ADAPTER     33
+	/*
+	 * The HVR-950 without the Q calls itself "WinTV HVR-980", the name of the European version with the
+	 * same USB id. That one has no ATSC. The chip is in the name to tell it from the 950Q, which is also
+	 * a "WinTV HVR-950" but needs other drivers.
+	 */
+	if (fe_info.type == FE_ATSC && !strncmp(name, "WinTV HVR-9", 11) && strstr(fe_info.name, "LGDT3303"))
+		strcpy(name, "WinTV HVR-950 (LGDT3303)");
 	ioctl(vtunerFd, VTUNER_SET_NAME, name);
 	ioctl(vtunerFd, VTUNER_SET_TYPE, type);
 	ioctl(vtunerFd, VTUNER_SET_FE_INFO, &fe_info);

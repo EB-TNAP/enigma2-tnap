@@ -1599,7 +1599,7 @@ void eDVBFrontend::calculateSignalQuality(int snr, int &signalquality, int &sign
 		ret = (int)(snr / 46.8);
 		sat_max = 1620;
 	}
-	else if(!strcmp(m_description, "WinTV HVR-850") || !strcmp(m_description, "Hauppauge") || !strcmp(m_description, "WinTV HVR-950") || !strcmp(m_description, "LG Electronics LGDT3306A VSB/QAM Frontend"))
+	else if(!strcmp(m_description, "WinTV HVR-850") || !strcmp(m_description, "Hauppauge") || !strcmp(m_description, "WinTV HVR-950") || !strcmp(m_description, "Auvitek AU8522 QAM/8VSB Frontend") || !strcmp(m_description, "LG Electronics LGDT3306A VSB/QAM Frontend"))
 	{
 		eDVBFrontendParametersATSC parm{};
 		oparm.getATSC(parm);
@@ -1611,6 +1611,13 @@ void eDVBFrontend::calculateSignalQuality(int snr, int &signalquality, int &sign
 		default: break;
 		}
 		ret = snr * 10;
+	}
+	else if (!strcmp(m_description, "WinTV HVR-950 (LGDT3303)") // the HVR-950 without the Q: dB with eight fractional bits
+		|| !strcmp(m_description, "LG Electronics LGDT3303 VSB/QAM Frontend")
+		|| !strcmp(m_description, "LG Electronics LGDT3302 VSB/QAM Frontend"))
+	{
+		ret = snr * 100 / 256;
+		atsc_max = 2700;
 	}
 	else if (!strcmp(m_description, "FTM-4862 (Availink AVL6862)")) // Osmega /S2/T2/C
 	{

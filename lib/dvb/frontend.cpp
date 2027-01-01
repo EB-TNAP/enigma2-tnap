@@ -1131,6 +1131,14 @@ void eDVBFrontend::feEvent(int w)
 			eDebug("[eDVB-#869-Frontend%d] fe event: Not Locked!!!", m_dvbid);
 			if (m_tuning) {
 				state = stateTuning;
+				if ((event.status & FE_TIMEDOUT) && m_narrow.active()
+					&& NarrowCarrierSearch::earlyTimeout(receiverBoxtype().c_str(), m_description))
+				{
+					/* this driver says so after 5 seconds and keeps looking: the lock can still
+					   come, and m_narrowTimer or m_timeout end the attempt */
+					++m_tuning;
+					continue;
+				}
 				if ((event.status & FE_TIMEDOUT) && m_narrow.active() && m_narrow.firstRound())
 				{
 					/* the driver gave up at this offset: go on to the next one now */
@@ -1180,7 +1188,8 @@ void eDVBFrontend::feEvent(int w)
 bool eDVBFrontend::narrowSearchWanted() const
 {
 	int bus = 0, address = 0;
-	return !m_simulate && !m_blindscan && si2166readback::wiring(receiverBoxtype().c_str(), m_description, m_dvbid, bus, address);
+	return !m_simulate && !m_blindscan && (si2166readback::wiring(receiverBoxtype().c_str(), m_description, m_dvbid, bus, address)
+		|| NarrowCarrierSearch::earlyTimeout(receiverBoxtype().c_str(), m_description));
 }
 
 void eDVBFrontend::narrowStep()

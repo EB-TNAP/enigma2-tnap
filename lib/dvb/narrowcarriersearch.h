@@ -1,6 +1,8 @@
 #ifndef __lib_dvb_narrowcarriersearch_h
 #define __lib_dvb_narrowcarriersearch_h
 
+#include <cstring>
+
 /*
  * Frequency steps for satellite carriers too narrow for the demodulator to
  * find on its own.
@@ -84,6 +86,14 @@ public:
 	}
 
 	int lastOffset() const { return m_last; }
+
+	/* The Octagon SF4008 (Si21662, linuxtv.ko with the kHz tuner PLL) needs 4.8
+	   to 5.0 seconds for the same 149 ksym/s carrier, and its driver reports
+	   FE_TIMEDOUT at 5.0 while the demodulator goes on. */
+	static bool earlyTimeout(const char *boxtype, const char *description)
+	{
+		return !strcmp(boxtype, "sf4008") && !strcmp(description, "Si21662");
+	}
 
 	/* The lock window is about a quarter of the symbol rate either side
 	   (40 kHz at 149 ksym/s). Steps of 47 percent leave adjoining windows

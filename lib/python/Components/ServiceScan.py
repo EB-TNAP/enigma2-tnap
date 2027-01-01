@@ -113,6 +113,7 @@ if fileExists("/proc/stb/info/gbmodel"):
 
 FE_HAS_LOCK = 0x10
 SNR_GARBAGE_THRESHOLD = 15536	# legacy-path sentinel filter (Octagon blob)
+ATSC_MIN_DB = 12.0	# 8VSB needs about 15 dB; the LGDT3303 claims a lock on noise
 SNR_DB_FULL_SCALE = 20.0	# dB value mapped to 100% on the live SNR bar
 DTV_STAT_CNR = 63
 FE_SCALE_DECIBEL = 1
@@ -978,6 +979,12 @@ class ServiceScan:
 		# belong to this transponder.
 		if status is not None and not self.scan.isTransponderLocked():
 			status &= ~FE_HAS_LOCK
+		# An HVR-950 says it is locked on most empty channels, with 0 to 8 dB. The
+		# scan still waits for data there, because a real station can show such a
+		# value right after the tune. It is just not called a lock.
+		if self.atsc and status and status & FE_HAS_LOCK and cnr_db is not None and cnr_db < ATSC_MIN_DB:
+			status &= ~FE_HAS_LOCK
+			self.tp_noise = True
 		# Drive the on-screen live meter on every poll, locked or not, so the
 		# bars track acquisition. This must run BEFORE the capture lock-gate
 		# below (which returns early when unlocked).
@@ -1022,6 +1029,9 @@ class ServiceScan:
 		# reset the capture for the next one. The tuner has already moved on, so
 		# without a reading there is none to report.
 		locked = self.scan.takeTransponderLocked()
+		if self.tp_noise and not (self.report.tps and self.report.tps[-1]["services"]):
+			locked = False
+		self.tp_noise = False
 		if self.tp_locked_raw is not None:
 			self.signaltp = (_fmtDb(self.tp_locked_db, self.tp_locked_bound) + "db") if self.tp_locked_db is not None else "no estimate"
 			self.signaltp3 = self.tp_locked_raw
@@ -1213,6 +1223,7 @@ class ServiceScan:
 		self.size = 0  #Get value of Edision driver file
 		self.signaltp3 = 0  #SNR raw register value for transponders
 		self.atsc = False
+		self.tp_noise = False
 		self.fereader = None  #in-process frontend signal reader (replaces dvbstat)
 		self.tp_locked_raw = None  #last SNR raw sampled while locked on current tp
 		self.tp_locked_db = None  #same reading converted to dB

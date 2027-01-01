@@ -21,7 +21,7 @@
 #    finish.  The Screen (Screens/ServiceScan.py) appends _scanComplete to this
 #    list to trigger the keep/discard dialog at the right moment.
 
-from enigma import eComponentScan, iDVBFrontend, eTimer
+from enigma import eComponentScan, iDVBFrontend, iFrontendInformation, eTimer
 from Components.NimManager import nimmanager as nimmgr
 from Components.About import about
 from Components.TunerInfo import TunerInfo   # (Extra Import)
@@ -220,6 +220,29 @@ class FESignalReader:
 			except OSError:
 				pass
 			self.fd = -1
+
+
+def readUsbTuner(frontend, atsc=False):
+	# A USB tuner has a stand-in at adapter0/frontendN. On the OSMIO4K it reports
+	# nothing, on the SF8008 the values of the stick, whose SNR scale is unknown
+	# here (20 dB showed as 7 percent). Enigma2's frontend object reads the right
+	# device and knows the scale. Returns the same as FESignalReader.read(), or
+	# None for other tuners. ATSC tuners are always USB tuners, and not all
+	# receivers flag them.
+	if frontend is None or not (atsc or frontend.readFrontendData(iFrontendInformation.isUsbTuner)):
+		return None
+	status = FE_HAS_LOCK if frontend.readFrontendData(iFrontendInformation.lockState) else 0
+	strength = frontend.readFrontendData(iFrontendInformation.signalPower)
+	quality = db = None
+	if status:
+		quality = frontend.readFrontendData(iFrontendInformation.signalQuality)
+		db = frontend.readFrontendData(iFrontendInformation.signalQualitydB)
+		if db == 0x12345678:  # no scale for this tuner
+			status |= 1  # quality is then a part of 65535
+			db = None
+		else:
+			db = db / 100.0
+	return status, quality, strength, db
 
 
 # GigaBlue dvb.ko (kernel 4.1, BCM 45308X FBC + plug-in TS2L08/TS3L10/
@@ -947,7 +970,7 @@ class ServiceScan:
 		# retuned to the next transponder (the old dvbstat approach).
 		if self.state != self.Running or self.fereader is None:
 			return
-		status, snr, strength, cnr_db = self.fereader.read()
+		status, snr, strength, cnr_db = readUsbTuner(self.scan.getFrontend(), self.atsc) or self.fereader.read()
 		if cnr_db is not None:
 			self.fereader.api5_seen = True
 		# The chip stays locked on the last channel while a tune waits, and for
@@ -1189,6 +1212,7 @@ class ServiceScan:
 		self.signaltp2 =""  #return LNB Power
 		self.size = 0  #Get value of Edision driver file
 		self.signaltp3 = 0  #SNR raw register value for transponders
+		self.atsc = False
 		self.fereader = None  #in-process frontend signal reader (replaces dvbstat)
 		self.tp_locked_raw = None  #last SNR raw sampled while locked on current tp
 		self.tp_locked_db = None  #same reading converted to dB
@@ -1264,6 +1288,7 @@ class ServiceScan:
 			self.fereader.close()
 		self.fereader = FESignalReader(self.feid)
 		self.gb_fbc = BOX_MODEL == "gigablue" and _isFbcFrontend(self.feid)
+		self.atsc = nimmgr.nim_slots[self.feid].canBeCompatible("ATSC")
 		self.tp_locked_raw = None
 		self.tp_locked_db = None
 		self.tp_locked_bound = 0

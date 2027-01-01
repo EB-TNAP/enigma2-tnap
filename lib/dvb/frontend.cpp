@@ -2952,7 +2952,11 @@ void eDVBFrontend::setFrontend(bool recvEvents)
 			switch (parm.modulation)
 			{
 				default:
-				case eDVBFrontendParametersATSC::Modulation_Auto: p[cmdseq.num].u.data = QAM_AUTO; break;
+				/* Over the air it is always 8VSB. With QAM_AUTO the tuners refuse the tune and stay locked on
+				 * the channel before, whose services were then stored at the new frequency. */
+				case eDVBFrontendParametersATSC::Modulation_Auto:
+					p[cmdseq.num].u.data = parm.system == eDVBFrontendParametersATSC::System_DVB_C_ANNEX_B ? QAM_AUTO : VSB_8;
+					break;
 				case eDVBFrontendParametersATSC::Modulation_QAM16: p[cmdseq.num].u.data = QAM_16; break;
 				case eDVBFrontendParametersATSC::Modulation_QAM32: p[cmdseq.num].u.data = QAM_32; break;
 				case eDVBFrontendParametersATSC::Modulation_QAM64: p[cmdseq.num].u.data = QAM_64; break;

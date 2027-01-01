@@ -1,4 +1,4 @@
-from enigma import eDVBResourceManager, eDVBFrontendParametersSatellite, eDVBFrontendParametersTerrestrial, eTimer, ePoint
+from enigma import eDVBResourceManager, eDVBFrontendParametersSatellite, eDVBFrontendParametersTerrestrial, iFrontendInformation, eTimer, ePoint
 from Screens.ScanSetup import ScanSetup, buildTerTransponder
 from Screens.ServiceScan import ServiceScan
 from Screens.MessageBox import MessageBox
@@ -861,6 +861,13 @@ class Satfinder(ScanSetup, ServiceScan):
 		if feid is None:
 			self._setAGC(None)
 			return None
+		frontend = getattr(self, "frontend", None)
+		if frontend and frontend.readFrontendData(iFrontendInformation.isUsbTuner):
+			# adapter0/frontendN is only a stand-in for the USB tuner and reports
+			# nothing. Enigma2's frontend object reads the tuner itself.
+			pct = frontend.readFrontendData(iFrontendInformation.signalPower) * 100 // 65535
+			self._setAGC(pct)
+			return pct
 		# (Re)open the reader on first use or after a tuner switch.
 		if self._agc_reader is None or self._agc_reader.feid != feid:
 			if self._agc_reader is not None:
